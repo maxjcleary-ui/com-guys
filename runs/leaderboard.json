@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "task_order": ["bolt_to_tray", "bolt_and_nut_to_fixture", "hidden_1", "hidden_2", "hidden_3", "hidden_4"],
+  "weights": {"bolt_to_tray": 1, "bolt_and_nut_to_fixture": 1, "hidden_1": 1.5, "hidden_2": 1.5, "hidden_3": 1.5, "hidden_4": 1.5},
+  "runs": [
+    {
+      "run": 87,
+      "submitted": "2026-11-28T15:56:00Z",
+      "scored": "2026-11-28T16:06:00Z",
+      "repo_ref": "fec9e8964144d16b8bc6fc4dfca583591a8278f3",
+      "branch": "submit/modular-v0",
+      "hf_model": "menobi/com-guys-policy",
+      "hf_revision": "411623c3b32c21bb58afd76c3f8dc9b27b0dec21",
+      "runtime": "rc-policy-v13",
+      "engine": "engine-v2",
+      "change": "v0 modular policy: tray placement only",
+      "total": 12.63,
+      "rank": 11,
+      "teams": 16,
+      "top3_cutoff": 67.01,
+      "leader": 77.30,
+      "tasks": {"bolt_to_tray": 99.59, "bolt_and_nut_to_fixture": 0.0, "hidden_1": 0.0, "hidden_2": 0.96, "hidden_3": 0.0, "hidden_4": 0.0},
+      "public_reps": {
+        "bolt_to_tray": [
+          {"result": "SUCCESS", "steps": 219, "precision": 1.0, "points": 99.54},
+          {"result": "SUCCESS", "steps": 200, "precision": 1.0, "points": 100.85},
+          {"result": "SUCCESS", "steps": 213, "precision": 1.0, "points": 99.94},
+          {"result": "SUCCESS", "steps": 243, "precision": 1.0, "points": 98.04}
+        ],
+        "bolt_and_nut_to_fixture": [
+          {"result": "MISSED", "steps": 1200, "precision": null, "points": 0.0},
+          {"result": "MISSED", "steps": 1200, "precision": null, "points": 0.0},
+          {"result": "MISSED", "steps": 1200, "precision": null, "points": 0.0},
+          {"result": "MISSED", "steps": 1200, "precision": null, "points": 0.0}
+        ]
+      },
+      "hidden_note": "All repetitions ended normally",
+      "latency_ms": {"p50": 3, "p95": 4},
+      "peak_memory_gib": 0.9,
+      "warnings": ["Unguarded imports: modal (tools/modal_engine.py:19), rc_engine (tools/eval_modular.py:31) - KSI-019"],
+      "rescored": false,
+      "report": "runs/run087.pdf"
+    }
+  ]
+}
