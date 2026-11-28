@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reality Check sim viewer</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0; background: #111; color: #ddd; }
+  header { padding: 10px 16px; background: #1c1c1c; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; }
+  select, input, button { font: inherit; background: #2a2a2a; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 4px 8px; }
+  button { cursor: pointer; } button:hover { background: #3a3a3a; } button:disabled { opacity: .5; cursor: wait; }
+  main { padding: 12px 16px; }
+  .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+  figure { margin: 0; } figure img { width: 100%; aspect-ratio: 16/9; background: #000; display: block; border-radius: 4px; }
+  figcaption { font-size: 12px; color: #999; padding: 2px 0; }
+  #instruction { font-size: 16px; color: #fff; margin: 6px 0 10px; }
+  .panel { display: grid; grid-template-columns: auto 1fr; gap: 16px; margin-top: 8px; }
+  table { border-collapse: collapse; } td { padding: 2px 6px; } td.v { font-family: monospace; text-align: right; min-width: 70px; }
+  pre { margin: 0; font-size: 12px; color: #aaa; white-space: pre-wrap; }
+  #status { color: #8c8; } #status.err { color: #e77; }
+  .goal img { opacity: .85; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Reality Check sim viewer</h1>
+  <label>Task <select id="task"></select></label>
+  <label>Seed <input id="seed" type="number" value="0" min="0" style="width:70px"></label>
+  <label>Room <select id="room"><option value="">(by seed)</option><option>real_cell</option></select></label>
+  <button id="reset">Reset</button>
+  <label>Step size (rad) <input id="size" type="number" value="0.05" step="0.01" min="0" max="0.05" style="width:70px"></label>
+  <label>Repeat <input id="repeat" type="number" value="1" min="1" max="16" style="width:60px"></label>
+  <span id="status">loading…</span>
+</header>
+<main>
+  <div id="instruction"></div>
+  <div class="row" id="current"></div>
+  <div class="row goal" id="goal"></div>
+  <div class="panel">
+    <table id="joints"></table>
+    <div>
+      <p><button id="open">Gripper open</button> <button id="close">Gripper close</button>
+         <button id="hold">Hold (no motion)</button></p>
+      <p style="color:#999">Keys: q/w/e/r/t/y = joint +, a/s/d/f/g/h = joint −, o/c = gripper, space = hold.</p>
+      <pre id="proprio"></pre>
+    </div>
+  </div>
+</main>
+<script>
+const NAMES = ["shoulder_pan", "shoulder_lift", "elbow", "wrist_1", "wrist_2", "wrist_3"];
+const ROLES = ["wrist", "left", "right"];
+let episode = null, step = 0, gripper = 1, busy = false, done = false;
+const $ = id => document.getElementById(id);
+
+for (const [rowId, label] of [["current", "now"], ["goal", "goal"]])
+  for (const r of ROLES) $(rowId).insertAdjacentHTML("beforeend",
+    `<figure><img id="${rowId}-${r}" alt="${r} ${label}"><figcaption>${r} (${label})</figcaption></figure>`);
+NAMES.forEach((n, i) => $("joints").insertAdjacentHTML("beforeend",
+  `<tr><td>${n}</td><td><button data-j="${i}" data-s="-1">−</button></td><td><button data-j="${i}" data-s="1">+</button></td><td class="v" id="q${i}"></td></tr>`));
+
+function status(msg, err = false) { $("status").textContent = msg; $("status").className = err ? "err" : ""; }
+function setBusy(b) { busy = b; document.querySelectorAll("button").forEach(x => x.disabled = b); }
+
+async function api(path, body) {
+  const resp = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data?.error?.message || resp.statusText);
+  return data;
+}
+
+function show(data) {
+  const obs = data.observation;
+  for (const r of ROLES) {
+    $(`current-${r}`).src = "data:image/jpeg;base64," + obs.images[r];
+    if (obs.goal) $(`goal-${r}`).src = "data:image/jpeg;base64," + obs.goal[r];
+  }
+  $("instruction").textContent = obs.instruction;
+  const p = obs.proprio;
+  p.joint_pos.forEach((q, i) => $(`q${i}`).textContent = q.toFixed(3));
+  const { state_hash, substep_hashes, ...info } = data.info || {};
+  $("proprio").textContent =
+    `step ${data.step ?? step}   gripper ${p.gripper.toFixed(3)}   done ${data.done}` +
+    (info.success !== undefined ? `   success ${info.success}` : "") +
+    `\nee_pos  ${p.ee_pos.map(v => v.toFixed(3)).join(", ")}\nee_quat ${p.ee_quat.map(v => v.toFixed(3)).join(", ")}` +
+    (Object.keys(info).length ? "\ninfo " + JSON.stringify(info, (k, v) => typeof v === "number" ? +v.toFixed(4) : v) : "");
+  done = !!data.done;
+}
+
+async function reset() {
+  setBusy(true); status("resetting…");
+  try {
+    const body = { task_id: $("task").value, seed: +$("seed").value };
+    if ($("room").value) body.options = { room: $("room").value };
+    const data = await api("/api/reset", body);
+    episode = data.episode_id; step = data.step; gripper = 1;
+    show(data); status(`episode ${episode.slice(0, 8)} ready`);
+  } catch (e) { status(e.message, true); }
+  setBusy(false);
+}
+
+async function act(values) {
+  if (!episode || busy) return;
+  if (done) { status("episode done — reset", true); return; }
+  setBusy(true);
+  const n = Math.max(1, Math.min(16, +$("repeat").value || 1));
+  const one = { type: "joint_delta", values, gripper };
+  const action = n === 1 ? one : { type: "action_chunk", actions: Array(n).fill(one), chunk_len: n };
+  try {
+    const t0 = performance.now();
+    const data = await api("/api/step", { episode_id: episode, step, action });
+    step = data.observation.step ?? step + n;
+    show(data);
+    status(`step ${step} (${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+  } catch (e) { status(e.message, true); }
+  setBusy(false);
+}
+
+function jog(j, sign) { const v = [0, 0, 0, 0, 0, 0]; v[j] = sign * Math.min(0.05, Math.abs(+$("size").value)); act(v); }
+document.addEventListener("click", e => { const b = e.target.closest("button[data-j]"); if (b) jog(+b.dataset.j, +b.dataset.s); });
+$("reset").onclick = reset;
+$("open").onclick = () => { gripper = 1; act([0, 0, 0, 0, 0, 0]); };
+$("close").onclick = () => { gripper = 0; act([0, 0, 0, 0, 0, 0]); };
+$("hold").onclick = () => act([0, 0, 0, 0, 0, 0]);
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  const plus = "qwerty".indexOf(e.key), minus = "asdfgh".indexOf(e.key);
+  if (plus >= 0) jog(plus, 1); else if (minus >= 0) jog(minus, -1);
+  else if (e.key === "o") $("open").click(); else if (e.key === "c") $("close").click();
+  else if (e.key === " ") { e.preventDefault(); $("hold").click(); }
+});
+
+api("/api/tasks").then(d => {
+  for (const t of d.tasks) $("task").insertAdjacentHTML("beforeend", `<option>${t.task_id}</option>`);
+  reset();
+}).catch(e => status(e.message, true));
+</script>
+</body>
+</html>
