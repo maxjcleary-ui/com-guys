@@ -21,6 +21,8 @@ devin_secret = modal.Secret.from_name('devin-outposts-token')
 wandb_secret = modal.Secret.from_name("wandb")
 # Persistent storage for datasets, checkpoints and LoRA weights across sessions.
 training_volume = modal.Volume.from_name("devin-training", create_if_missing=True)
+# Persistent storage for training telemetry: logs, metrics, W&B offline runs, validation renders.
+telemetry_volume = modal.Volume.from_name("devin-telemetry", create_if_missing=True)
 controller_image = worker.controller_image()
 
 base_image = (
@@ -28,6 +30,7 @@ base_image = (
     # Add every application-specific build step here.
     # .apt_install("ripgrep")
     # .run_commands("git clone https://github.com/your-org/app /root/workspace/app")
+    .env({"WANDB_DIR": "/root/telemetry/wandb", "TELEMETRY_DIR": "/root/telemetry"})
     .uv_pip_install(
         "torch",
         "torchvision",
@@ -64,7 +67,7 @@ def session(session_id: str) -> None:
         gpu="H100",
         cpu=8,
         memory=65536,
-        volumes={"/root/training": training_volume},
+        volumes={"/root/training": training_volume, "/root/telemetry": telemetry_volume},
         secrets=[wandb_secret],
     )
 
