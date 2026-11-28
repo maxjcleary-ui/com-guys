@@ -1,0 +1,11 @@
+episode b12264e099c14a63bcb04ec4752ef785 seed=2 instruction='Place the bolt in the tray.' kind=bolt
+step 20 approach err=0.1020299248917455 note=
+step 40 act err=0.08181931290761717 note=descend
+step 60 act err=None note=close
+step 80 check err=None note=settle
+step 100 act err=0.007694650315465294 note=descend
+step 120 act err=None note=close
+step 140 approach err=None note=locked
+step 160 act err=None note=close
+step 180 act err=0.09218082889709758 note=lift
+SUMMARY {"seed": 2, "task": "bolt_to_tray", "kind": "bolt", "final_phase": "done", "attempts": 3, "lost_count": 0, "steps": 193, "wall_s": 73.2, "steps_per_s": 2.64, "disturbance_steps": 0, "part_lifted_gt": false, "final_gripper": 0.07313042599343497, "episode_done": false, "episode_success": false, "converge_frames": 5, "pos_tol_m": 0.008}

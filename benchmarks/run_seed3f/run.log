@@ -1,0 +1,11 @@
+episode 3f36e3f3cd7e4eacb2512beff0e9f8d5 seed=3 instruction='Put the washer in the tray.' kind=washer
+step 20 approach err=0.09064696682009615 note=
+step 40 act err=None note=close
+step 60 act err=0.14865756772125344 note=lift
+step 80 approach err=0.06395985159873968 note=
+step 100 act err=None note=close
+step 120 act err=0.13610808762134535 note=lift
+step 140 approach err=0.053186139778954956 note=
+step 160 act err=None note=close
+step 180 act err=0.11655295166153577 note=lift
+SUMMARY {"seed": 3, "task": "bolt_to_tray", "kind": "washer", "final_phase": "abort", "attempts": 3, "lost_count": 0, "steps": 194, "wall_s": 76.7, "steps_per_s": 2.53, "disturbance_steps": 0, "part_lifted_gt": false, "final_gripper": 0.13553974654003417, "episode_done": false, "episode_success": false, "converge_frames": 5, "pos_tol_m": 0.008}
