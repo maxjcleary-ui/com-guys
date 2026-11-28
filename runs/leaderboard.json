@@ -1,7 +1,21 @@
 {
   "schema": 1,
-  "task_order": ["bolt_to_tray", "bolt_and_nut_to_fixture", "hidden_1", "hidden_2", "hidden_3", "hidden_4"],
-  "weights": {"bolt_to_tray": 1, "bolt_and_nut_to_fixture": 1, "hidden_1": 1.5, "hidden_2": 1.5, "hidden_3": 1.5, "hidden_4": 1.5},
+  "task_order": [
+    "bolt_to_tray",
+    "bolt_and_nut_to_fixture",
+    "hidden_1",
+    "hidden_2",
+    "hidden_3",
+    "hidden_4"
+  ],
+  "weights": {
+    "bolt_to_tray": 1,
+    "bolt_and_nut_to_fixture": 1,
+    "hidden_1": 1.5,
+    "hidden_2": 1.5,
+    "hidden_3": 1.5,
+    "hidden_4": 1.5
+  },
   "runs": [
     {
       "run": 87,
@@ -18,28 +32,169 @@
       "rank": 11,
       "teams": 16,
       "top3_cutoff": 67.01,
-      "leader": 77.30,
-      "tasks": {"bolt_to_tray": 99.59, "bolt_and_nut_to_fixture": 0.0, "hidden_1": 0.0, "hidden_2": 0.96, "hidden_3": 0.0, "hidden_4": 0.0},
+      "leader": 77.3,
+      "tasks": {
+        "bolt_to_tray": 99.59,
+        "bolt_and_nut_to_fixture": 0.0,
+        "hidden_1": 0.0,
+        "hidden_2": 0.96,
+        "hidden_3": 0.0,
+        "hidden_4": 0.0
+      },
       "public_reps": {
         "bolt_to_tray": [
-          {"result": "SUCCESS", "steps": 219, "precision": 1.0, "points": 99.54},
-          {"result": "SUCCESS", "steps": 200, "precision": 1.0, "points": 100.85},
-          {"result": "SUCCESS", "steps": 213, "precision": 1.0, "points": 99.94},
-          {"result": "SUCCESS", "steps": 243, "precision": 1.0, "points": 98.04}
+          {
+            "result": "SUCCESS",
+            "steps": 219,
+            "precision": 1.0,
+            "points": 99.54
+          },
+          {
+            "result": "SUCCESS",
+            "steps": 200,
+            "precision": 1.0,
+            "points": 100.85
+          },
+          {
+            "result": "SUCCESS",
+            "steps": 213,
+            "precision": 1.0,
+            "points": 99.94
+          },
+          {
+            "result": "SUCCESS",
+            "steps": 243,
+            "precision": 1.0,
+            "points": 98.04
+          }
         ],
         "bolt_and_nut_to_fixture": [
-          {"result": "MISSED", "steps": 1200, "precision": null, "points": 0.0},
-          {"result": "MISSED", "steps": 1200, "precision": null, "points": 0.0},
-          {"result": "MISSED", "steps": 1200, "precision": null, "points": 0.0},
-          {"result": "MISSED", "steps": 1200, "precision": null, "points": 0.0}
+          {
+            "result": "MISSED",
+            "steps": 1200,
+            "precision": null,
+            "points": 0.0
+          },
+          {
+            "result": "MISSED",
+            "steps": 1200,
+            "precision": null,
+            "points": 0.0
+          },
+          {
+            "result": "MISSED",
+            "steps": 1200,
+            "precision": null,
+            "points": 0.0
+          },
+          {
+            "result": "MISSED",
+            "steps": 1200,
+            "precision": null,
+            "points": 0.0
+          }
         ]
       },
       "hidden_note": "All repetitions ended normally",
-      "latency_ms": {"p50": 3, "p95": 4},
+      "latency_ms": {
+        "p50": 3,
+        "p95": 4
+      },
       "peak_memory_gib": 0.9,
-      "warnings": ["Unguarded imports: modal (tools/modal_engine.py:19), rc_engine (tools/eval_modular.py:31) - KSI-019"],
+      "warnings": [
+        "Unguarded imports: modal (tools/modal_engine.py:19), rc_engine (tools/eval_modular.py:31) - KSI-019"
+      ],
       "rescored": false,
       "report": "runs/run087.pdf"
+    },
+    {
+      "run": 106,
+      "submitted": "2026-11-28T16:57:00Z",
+      "scored": "2026-11-28T17:03:00Z",
+      "repo_ref": "60e82316847b0aebf5256dea7ca2ca9eff67ba6a",
+      "branch": "submit/modular-v1",
+      "hf_model": "menobi/com-guys-policy",
+      "hf_revision": "411623c3b32c21bb58afd76c3f8dc9b27b0dec21",
+      "runtime": "rc-policy-v13",
+      "engine": "engine-v2",
+      "change": "v1: bolt to bore, nut to pocket (partial)",
+      "total": 12.74,
+      "rank": 13,
+      "teams": 18,
+      "top3_cutoff": 77.3,
+      "leader": 89.1,
+      "tasks": {
+        "bolt_to_tray": 99.59,
+        "bolt_and_nut_to_fixture": 0.92,
+        "hidden_1": 0.0,
+        "hidden_2": 0.96,
+        "hidden_3": 0.0,
+        "hidden_4": 0.0
+      },
+      "public_reps": {
+        "bolt_to_tray": [
+          {
+            "result": "SUCCESS",
+            "steps": 219,
+            "precision": 1.0,
+            "points": 99.54
+          },
+          {
+            "result": "SUCCESS",
+            "steps": 200,
+            "precision": 1.0,
+            "points": 100.85
+          },
+          {
+            "result": "SUCCESS",
+            "steps": 213,
+            "precision": 1.0,
+            "points": 99.94
+          },
+          {
+            "result": "SUCCESS",
+            "steps": 243,
+            "precision": 1.0,
+            "points": 98.04
+          }
+        ],
+        "bolt_and_nut_to_fixture": [
+          {
+            "result": "MISSED",
+            "steps": 1200,
+            "precision": null,
+            "points": 0.38
+          },
+          {
+            "result": "MISSED",
+            "steps": 1200,
+            "precision": null,
+            "points": 0.0
+          },
+          {
+            "result": "MISSED",
+            "steps": 1200,
+            "precision": null,
+            "points": 3.3
+          },
+          {
+            "result": "MISSED",
+            "steps": 1200,
+            "precision": null,
+            "points": 0.0
+          }
+        ]
+      },
+      "hidden_note": "All repetitions ended normally",
+      "latency_ms": {
+        "p50": 3,
+        "p95": 5
+      },
+      "peak_memory_gib": 0.9,
+      "warnings": [],
+      "rescored": false,
+      "report": "runs/run106.pdf",
+      "leaderboard_snapshot": "runs/leaderboard-1710.pdf"
     }
   ]
 }
