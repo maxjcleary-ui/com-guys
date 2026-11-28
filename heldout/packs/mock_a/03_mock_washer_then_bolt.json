@@ -1,0 +1,71 @@
+{
+ "task_id": "mock_washer_then_bolt",
+ "kind": "tabletop",
+ "visibility": "hidden",
+ "wire_id": "3",
+ "part_manifest": "parts/manifest.json",
+ "description": "MOCK (our guess, not an organiser task). M33 washer over the 35 mm hole, then the M30x100 through it (ordered).",
+ "instructions": [
+  "Lay the washer over the hole that matches it, then insert the bolt through the washer.",
+  "Put the washer on its hole first, then push the bolt through it.",
+  "Place the washer over the largest hole and seat the bolt through it."
+ ],
+ "parts": [
+  {
+   "id": "washer",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.87,
+     -0.07
+    ],
+    "jitter": [
+     0.02,
+     0.03
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  },
+  {
+   "id": "bolt",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": {
+     "lying": 3,
+     "standing": 1
+    }
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "washer",
+   "seat": "bore_m30"
+  },
+  {
+   "part": "bolt",
+   "seat": "bore_m30",
+   "on": "washer"
+  }
+ ],
+ "ordered": true,
+ "clutter": [
+  {
+   "part": "nut_m10"
+  },
+  {
+   "part": "nut_m18"
+  }
+ ]
+}

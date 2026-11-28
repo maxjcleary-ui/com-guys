@@ -1,0 +1,51 @@
+{
+ "task_id": "mock_washer_to_tray_many_washers",
+ "kind": "tabletop",
+ "visibility": "hidden",
+ "wire_id": "4",
+ "part_manifest": "parts/manifest.json",
+ "description": "MOCK (our guess, not an organiser task). M33 washer into the tray among four new look-alike washers (clutter).",
+ "instructions": [
+  "Put the largest washer in the tray.",
+  "Place the biggest washer in the tray.",
+  "Move the largest washer into the tray."
+ ],
+ "parts": [
+  {
+   "id": "washer",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.04,
+     0.03
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "washer",
+   "seat": "tray"
+  }
+ ],
+ "clutter": [
+  {
+   "part": "washer_m30"
+  },
+  {
+   "part": "washer_m27"
+  },
+  {
+   "part": "washer_m24"
+  },
+  {
+   "part": "washer_m22"
+  }
+ ]
+}

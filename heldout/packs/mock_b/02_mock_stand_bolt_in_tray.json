@@ -1,0 +1,53 @@
+{
+ "task_id": "mock_stand_bolt_in_tray",
+ "kind": "tabletop",
+ "visibility": "hidden",
+ "wire_id": "2",
+ "part_manifest": "parts/manifest.json",
+ "description": "MOCK (our guess, not an organiser task). New M18x55 bolt standing on its head in the tray.",
+ "instructions": [
+  "Stand the bolt on its head in the tray.",
+  "Put the bolt in the tray standing upright on its head.",
+  "Place the bolt head-down in the tray."
+ ],
+ "parts": [
+  {
+   "id": "bolt",
+   "part": "bolt_m18x55",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.22
+    ],
+    "jitter": [
+     0.05,
+     0.05
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": {
+     "lying": 2,
+     "leaning": 1
+    }
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "bolt",
+   "seat": "tray",
+   "pose": "standing"
+  }
+ ],
+ "clutter": [
+  {
+   "part": "nut_m22"
+  },
+  {
+   "part": "washer_m24"
+  },
+  {
+   "part": "nut_m10"
+  }
+ ]
+}

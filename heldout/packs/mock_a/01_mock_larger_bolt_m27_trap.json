@@ -1,0 +1,86 @@
+{
+ "task_id": "mock_larger_bolt_m27_trap",
+ "kind": "tabletop",
+ "visibility": "hidden",
+ "wire_id": "1",
+ "part_manifest": "parts/manifest.json",
+ "description": "MOCK (our guess, not an organiser task). M30x100 into the 35 mm hole; an M27x80 (new SimReady part) also fits that hole and is a decoy.",
+ "instructions": [
+  "Insert the larger bolt into the hole that matches its size.",
+  "Put the bigger bolt in its matching hole.",
+  "Seat the longer bolt in the hole that fits it.",
+  {
+   "text": "Insert the bolt nearer the tray into the hole that matches its size.",
+   "when": [
+    "nearest:big:tray"
+   ]
+  }
+ ],
+ "parts": [
+  {
+   "id": "big",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": {
+     "lying": 2,
+     "leaning": 1,
+     "standing": 1
+    }
+   }
+  },
+  {
+   "id": "near_miss",
+   "part": "bolt_m27x80",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.34
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "big",
+   "seat": "bore_m30"
+  }
+ ],
+ "decoys": [
+  {
+   "part": "near_miss",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  }
+ ],
+ "spawn_swap": true,
+ "clutter": [
+  {
+   "part": "nut_m10"
+  },
+  {
+   "part": "nut_m14"
+  },
+  {
+   "part": "washer_m10"
+  }
+ ]
+}

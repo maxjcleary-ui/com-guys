@@ -10,3 +10,10 @@ weights/
 *.pt
 *.safetensors
 *.ckpt
+
+# heldout/ generated data (renders, FLUX output, downloads)
+heldout/out/
+heldout/synth/
+heldout/dl/
+heldout/extra_parts/
+heldout/gallery.html
