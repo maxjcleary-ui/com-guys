@@ -114,3 +114,45 @@ hf download projectsim/simready-hardware --repo-type dataset --revision 827f45cd
 python heldout/scripts/convert_extra.py heldout/dl heldout/extra_parts   # needs usd-core trimesh fast-simplification scipy
 python heldout/scripts/make_packs.py                                      # copies extra_parts into each pack
 ```
+
+## Pack mock_d — decoy/distractor scenes
+
+Four mock tasks built only from the engine's built-in 13-part kit (no extra OBJs). Each spawns look-alike
+distractors whose `decoys` entries fail the episode if they land in a scored seat:
+
+| Task | Goal | Distractors |
+|---|---|---|
+| `mock_bolt_tray_decoys` | bolt_m30x100 → tray | bolt_m24x70, bolt_m16x50 (must stay out of the tray) |
+| `mock_nut_hex_decoys` | nut_m24 → hex_m24 | nut_m30, nut_m36 (fit other pockets — size trap) |
+| `mock_washer_tray_lookalikes` | washer_m33 → tray | washer_m20, washer_m16 |
+| `mock_bolt_bore_decoy` | bolt_m24x70 → bore_m24 | bolt_m16x50 (fits bore_m16) |
+
+`profiles/eval.json` adds built-in-kit clutter (no part manifest needed).
+
+## Stage scoring and mid-episode disturbances — `scripts/eval_stages.py`
+
+Same run interface as `eval_inprocess.py`, plus:
+
+* `--disturb 'PART@step:N|stage:NAME[,dx,dy[,dyaw_deg]]'` (repeatable): teleports a part mid-episode.
+  `stage:` triggers use the harness stage the policy is in — read from the optional `policy.stage`
+  attribute and mapped to understand/find/approach/act/check (`harness_stages.DEFAULT_STAGE_MAP`,
+  override with `--stage-map file.json`). Policies without `.stage` report `unreported`.
+* `--frames`: writes a labelled before/after camera JPEG per disturbance event.
+* Every result adds `stages` (per-stage first step, step count, act seconds, stage order, raw→mapped
+  stage map), `failure_stage`, `disturbances` (measured before/after poses + displacement),
+  `disturbances_unfired`, `decoys_clear`, `goals_met`, `violations`.
+
+Unit tests (no engine needed): `python -m pytest heldout/tests/test_stages.py`.
+
+Example (engine checkout, CPU rendering):
+
+```sh
+MUJOCO_GL=osmesa PYTHONPATH=. .venv/bin/python <com-guys>/heldout/scripts/eval_stages.py \
+    --repo <com-guys> --policy policy.modular:ModularPolicy --weights DIR \
+    --packs <com-guys>/heldout/packs/mock_d --tasks bolt_to_tray,mock_bolt_tray_decoys \
+    --profile public --seeds 4 --out OUT \
+    --disturb 'bolt@stage:approach,0.08,-0.05,20' --disturb 'bolt@stage:act,0.05,0.04' --frames
+```
+
+Note: `stage:`/`step:` triggers are evaluated at observation boundaries — with chunked actions a
+disturbance lands on the first obs at or past the trigger, not mid-chunk.

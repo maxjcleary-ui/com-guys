@@ -1,0 +1,5 @@
+{
+  "contract": "v0",
+  "entry_point": "policy.modular:ModularPolicy",
+  "schema_version": 3
+}

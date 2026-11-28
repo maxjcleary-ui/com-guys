@@ -1,0 +1,68 @@
+{
+ "task_id": "mock_bolt_bore_decoy",
+ "kind": "tabletop",
+ "visibility": "hidden",
+ "wire_id": "4",
+ "description": "MOCK (our guess, not an organiser task). bolt_m24x70 into bore_m24; bolt_m16x50 decoy also fits bore_m16 \u2014 the wrong bolt in a hole fails the episode.",
+ "instructions": [
+  "Insert the larger bolt into the hole that matches it.",
+  "Put the longer bolt in its matching hole.",
+  "Drop the bigger bolt into its bore."
+ ],
+ "parts": [
+  {
+   "id": "bolt",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": {
+     "lying": 3,
+     "leaning": 1
+    }
+   }
+  },
+  {
+   "id": "decoy",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.55,
+     -0.36
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "bolt",
+   "seat": "bore_m24"
+  }
+ ],
+ "decoys": [
+  {
+   "part": "decoy",
+   "not_in": [
+    "bore_m16",
+    "bore_m24",
+    "bore_m30"
+   ]
+  }
+ ],
+ "spawn_swap": true,
+ "notes": "Both bolts fit a bore. Only bore_m24 + bolt_m24x70 scores; inserting the decoy into bore_m16 is a decoy violation."
+}

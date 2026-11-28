@@ -1,0 +1,96 @@
+"""Localize a requested loose fastener with independent goal-tray evidence."""
+
+import cv2
+import numpy as np
+
+from .bolt_skill import BOLTS
+from .fixture_skill import NUTS, fit_nuts, foreground, hex_prism, nut_templates
+from .motion import TABLE_Z
+from .vision import (ANGLES, CAMERAS, TRAY_CENTER, TRAY_FLOOR, Camera, Part, Scene, Template, box, decode,
+                     localize_fixture, localize_part, yaw_matrix)
+
+
+def tray_evidence(cameras, current, goals, fixture):
+    rotation = yaw_matrix(fixture[2])
+    corners = box((-.119, -.030), (-.109, .109), (.004, .065))
+    corners[:, :2] = corners[:, :2] @ rotation.T + fixture[:2]
+    corners[:, 2] += TABLE_Z
+    templates = []
+    for camera, a, b in zip(cameras, current, goals):
+        hull = cv2.convexHull(camera.project(corners).astype(np.float32))
+        contours = [
+            contour for contour in foreground(b, a, min_area=12)
+            if cv2.pointPolygonTest(hull, tuple(contour[:, 0].mean(axis=0)), False) >= 0
+        ]
+        mask = np.zeros(a.shape[:2], np.uint8)
+        cv2.drawContours(mask, contours, -1, 1, cv2.FILLED)
+        templates.append(Template(camera, mask, 24) if cv2.countNonZero(mask) >= 25 else None)
+    return templates
+
+
+def resolve_round_part(candidates, template, tray, yaw):
+    if template is None or {p.kind for p, _ in candidates} != {"washer", "nut"}:
+        return candidates
+    radial = .030 * np.column_stack((np.cos(ANGLES), np.sin(ANGLES), np.zeros_like(ANGLES)))
+    offsets = np.linspace(-.024, .024, 5)
+    centers = [tray + [x, y, 0.] for x in offsets for y in offsets]
+    washer_score = max(template.score([np.vstack((p + radial, p + radial + [0., 0., .005]))])
+                       for p in centers)
+    nut_score = max(template.score([hex_prism(p + [0., 0., thickness / 2], yaw + angle, flats, thickness)])
+                    for flats, thickness, _ in NUTS.values() for p in centers for angle in (0., np.pi / 6))
+    if abs(nut_score - washer_score) < .09:
+        return candidates
+    kind = "nut" if nut_score > washer_score else "washer"
+    return [(part, size) for part, size in candidates if part.kind == kind]
+
+
+def tray_target(images, goal, requests):
+    cameras = [Camera(*args) for args in CAMERAS]
+    if any(cam.name not in images or cam.name not in goal for cam in cameras):
+        return None
+    current = [decode(images[cam.name]) for cam in cameras]
+    goals = [decode(goal[cam.name]) for cam in cameras]
+    if any(im is None or im.shape != (360, 640, 3) for im in current + goals):
+        return None
+    fixture = localize_fixture(cameras, goals)
+    if fixture is None:
+        return None
+    left, right = tray_evidence(cameras, current, goals, fixture)
+    if left is None and right is None:
+        return None
+    rotation = yaw_matrix(fixture[2])
+    tray = np.r_[fixture[:2] + rotation @ TRAY_CENTER, TRAY_FLOOR]
+
+    nuts = None
+    for request in requests:
+        requested_kind, requested_size, position = request
+        candidates = []
+        if requested_kind in (None, "washer") and requested_size in (None, 33):
+            washer = localize_part(cameras, current, goals, "washer")
+            if washer is not None:
+                candidates.append((washer, 33))
+        if requested_kind in (None, "bolt"):
+            for size, geometry in BOLTS.items():
+                bolt = localize_part(cameras, current, goals, "bolt", geometry[:4])
+                if bolt is not None:
+                    candidates.append((bolt, size))
+        if requested_kind in (None, "nut"):
+            if nuts is None:
+                nuts = fit_nuts(cameras, nut_templates(cameras, current, goals))
+            for size, (score, center, yaw) in nuts.items():
+                if max(fit[0] for fit in nuts.values()) - score > .03:
+                    continue
+                axis = np.array([np.cos(yaw + np.pi / 2), np.sin(yaw + np.pi / 2), 0.])
+                candidates.append((Part("nut", center, axis), size))
+        if requested_kind is None:
+            candidates = resolve_round_part(candidates, left or right, tray, fixture[2])
+        if len(candidates) != 1:
+            continue
+        part, size = candidates[0]
+        if (requested_size is not None and requested_size != size) or (
+            position is not None and requested_kind is None
+        ):
+            continue
+        scene = Scene(part, tray, np.r_[rotation[:, 1], 0.])
+        return scene, size, request
+    return None

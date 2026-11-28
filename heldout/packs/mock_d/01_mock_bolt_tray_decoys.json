@@ -1,0 +1,89 @@
+{
+ "task_id": "mock_bolt_tray_decoys",
+ "kind": "tabletop",
+ "visibility": "hidden",
+ "wire_id": "1",
+ "description": "MOCK (our guess, not an organiser task). bolt_m30x100 to the tray with two smaller look-alike bolts as distractors that must stay out of the tray.",
+ "instructions": [
+  "Pick up the large bolt and place it in the tray.",
+  "Put the biggest bolt in the tray.",
+  "Move the largest bolt to the tray."
+ ],
+ "parts": [
+  {
+   "id": "bolt",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.22
+    ],
+    "jitter": [
+     0.06,
+     0.06
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": {
+     "lying": 2,
+     "leaning": 1,
+     "standing": 1
+    }
+   }
+  },
+  {
+   "id": "decoy_m24",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.5,
+     -0.37
+    ],
+    "jitter": [
+     0.04,
+     0.03
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180
+   }
+  },
+  {
+   "id": "decoy_m16",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.92,
+     -0.36
+    ],
+    "jitter": [
+     0.04,
+     0.03
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "bolt",
+   "seat": "tray"
+  }
+ ],
+ "decoys": [
+  {
+   "part": "decoy_m24",
+   "not_in": [
+    "tray"
+   ]
+  },
+  {
+   "part": "decoy_m16",
+   "not_in": [
+    "tray"
+   ]
+  }
+ ],
+ "spawn_swap": true,
+ "notes": "Distractor scene: two smaller bolts share the spawn square. A policy keyed on 'the bolt' may grab a decoy; scoring fails if either ends in the tray."
+}
