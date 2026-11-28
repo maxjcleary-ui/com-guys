@@ -8,10 +8,12 @@ from rc_engine.packs import load_packs
 from rc_engine.tasks import builtin_catalog
 from rc_engine.tasks.tabletop import REST_SPEED, Evaluation, GoalState, TableTask, TabletopEnv
 
+from . import stress
+
 ROOT = Path(__file__).resolve().parent
 
 
-def load_curriculum():
+def load_curriculum(knobs=()):
     catalog = builtin_catalog()
     task_ids = load_packs(ROOT / "pack", catalog)
     spec = json.loads((ROOT / "pick.json").read_text())
@@ -22,7 +24,9 @@ def load_curriculum():
     spec["goals"] = [{"part": spec["parts"][0]["id"], "seat": "tray"}]
     task = TableTask.from_pack(spec, ROOT)
     catalog.add(task.task_id, lambda: LiftEnv(task, height))
-    return catalog, [task.task_id, *(name for name in catalog.defaults if name in task_ids)]
+    task_ids = [task.task_id, *(name for name in catalog.defaults if name in task_ids)]
+    stress.configure(catalog, task_ids, knobs)
+    return catalog, task_ids
 
 
 class LiftEnv(TabletopEnv):

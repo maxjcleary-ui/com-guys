@@ -4,7 +4,7 @@ from rc_engine.schema import JointDelta
 from rc_engine.tasks import variation
 from rc_engine.tasks.tabletop import HOLD_STEPS
 
-from .evaluate import PROFILES, class_actions
+from .evaluate import PROFILES, class_actions, run_episode
 from .tasks import LiftEnv, load_curriculum
 
 
@@ -14,11 +14,52 @@ class CurriculumTest(unittest.TestCase):
         cls.catalog, cls.tasks = load_curriculum()
 
     def test_profile_ladder_and_catalog(self):
-        self.assertEqual(len(self.tasks), 5)
-        none, public, mock = [variation.profile_named(name) for name in PROFILES.values()]
+        self.assertEqual(len(self.tasks), 7)
+        none, public, mock = [variation.profile_named(PROFILES[level]) for level in ("none", "public", "mock")]
         for key in ("camera_pos_m", "fixture_yaw_deg", "clutter_max"):
             self.assertLess(getattr(none, key), getattr(public, key))
             self.assertLess(getattr(public, key), getattr(mock, key))
+
+    def test_hard_knobs_are_independent(self):
+        self.addCleanup(load_curriculum)
+        task = "curriculum_screw_to_tray"
+        mock = variation.eval_profile()
+        yaw_catalog, _ = load_curriculum(("yaw",))
+        yaw = yaw_catalog.make(task)
+        self.addCleanup(yaw.close)
+        self.assertEqual(yaw.task.parts[0].spawn.poses, (("lying", 1.0),))
+        self.assertGreater(yaw.task.parts[0].spawn.yaw_jitter, 3.0)
+        self.assertEqual(variation.eval_profile(), mock)
+
+        load_curriculum(("clutter",))
+        clutter = variation.eval_profile()
+        self.assertIn(task, clutter.clutter_parts)
+        self.assertEqual(clutter.camera_pos_m, mock.camera_pos_m)
+        load_curriculum(("visual",))
+        visual = variation.eval_profile()
+        self.assertGreater(visual.camera_pos_m, mock.camera_pos_m)
+        self.assertEqual(visual.clutter_parts, mock.clutter_parts)
+
+    def test_hard_two_screw_task_has_two_placements(self):
+        catalog, _ = load_curriculum(("yaw", "posture"))
+        task = "curriculum_two_screws_to_tray"
+        env = catalog.make(task)
+        self.addCleanup(env.close)
+        row = run_episode(env, task, "hard", 0)
+        self.assertTrue(row["success"])
+        self.assertIsNone(row["failure"])
+        self.assertEqual(set(row["part_stats"]), {"fastener", "second"})
+        self.assertTrue(all(part["carried"] for part in row["part_stats"].values()))
+
+    def test_oracle_trace_records_a_placement_failure_after_a_grasp(self):
+        task = "curriculum_screw_insert"
+        env = self.catalog.make(task)
+        self.addCleanup(env.close)
+        row = run_episode(env, task, "public", 3)
+        self.assertFalse(row["success"])
+        self.assertEqual(row["failure"], "misplace_or_misalign")
+        self.assertTrue(row["part_stats"]["fastener"]["carried"])
+        self.assertEqual(row["trace"][-1]["phase"], "retreat")
 
     def test_elevated_without_grasp_does_not_complete_pick(self):
         env = self.catalog.make("curriculum_screw_pick")

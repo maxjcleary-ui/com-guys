@@ -44,6 +44,38 @@
                  "spawn": {"xy": [0.72, -0.24], "jitter": [0.03, 0.03], "yaw_jitter_deg": 25}}],
       "goals": [{"part": "fastener", "seat": "bore_m24"}],
       "clutter": [{"part": "washer_m12"}, {"part": "washer_m16"}, {"part": "washer_m20"}]
+    },
+    {
+      "task_id": "curriculum_two_screws_to_tray",
+      "kind": "tabletop",
+      "visibility": "public",
+      "description": "Pick up two M16x50 screws from separate spawn regions and leave both in the tray.",
+      "instructions": ["Put both screws in the tray.", "Pick up the two screws and leave both in the tray."],
+      "parts": [
+        {"id": "fastener", "part": "bolt_m16x50",
+         "spawn": {"xy": [0.59, -0.25], "jitter": [0.02, 0.02], "yaw_jitter_deg": 20}},
+        {"id": "second", "part": "bolt_m16x50",
+         "spawn": {"xy": [0.80, -0.25], "jitter": [0.02, 0.02], "yaw_jitter_deg": 20}}
+      ],
+      "goals": [{"part": "fastener", "seat": "tray"}, {"part": "second", "seat": "tray"}],
+      "clutter": [{"part": "nut_m16"}, {"part": "washer_m20"}]
+    },
+    {
+      "task_id": "curriculum_screw_with_decoy",
+      "kind": "tabletop",
+      "visibility": "public",
+      "description": "Insert the shorter M16x50 into its bore without seating the M24x70 decoy in any bore.",
+      "instructions": ["Seat the shorter screw in the smallest round hole. Leave the longer bolt alone."],
+      "parts": [
+        {"id": "fastener", "part": "bolt_m16x50",
+         "spawn": {"xy": [0.59, -0.25], "jitter": [0.018, 0.018], "yaw_jitter_deg": 20}},
+        {"id": "decoy", "part": "bolt_m24x70",
+         "spawn": {"xy": [0.80, -0.25], "jitter": [0.018, 0.018], "yaw_jitter_deg": 20}}
+      ],
+      "goals": [{"part": "fastener", "seat": "bore_m16"}],
+      "decoys": [{"part": "decoy", "not_in": ["bore_m16", "bore_m24", "bore_m30"]}],
+      "spawn_swap": true,
+      "clutter": [{"part": "nut_m16"}, {"part": "washer_m20"}]
     }
   ]
 }
