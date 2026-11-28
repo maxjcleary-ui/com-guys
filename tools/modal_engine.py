@@ -4,6 +4,7 @@ Usage (from the repo root, after `pip install modal` and `modal setup`):
 
     modal serve tools/modal_engine.py     # dev: live while this terminal is open
     modal deploy tools/modal_engine.py    # stays up until you stop it
+    modal deploy tools/modal_engine.py::debug_app    # separate engine with spectator cameras
 
 Modal prints a URL like https://<you>--rc-engine-engine.modal.run
 Check it with:  curl <URL>/healthz   and   curl <URL>/tasks
@@ -45,6 +46,12 @@ image = (
 )
 
 app = modal.App("rc-engine", image=image)
+debug_app = modal.App("rc-engine-debug", image=image.env({"RC_AUDIENCE_CAMERAS": "1"}))
+
+
+def _start_engine():
+    # The organisers' entrypoint probes EGL and falls back to OSMesa (CPU) if needed.
+    subprocess.Popen(["sh", "/app/docker-entrypoint.sh"], cwd="/app")
 
 
 @app.function(
@@ -56,5 +63,16 @@ app = modal.App("rc-engine", image=image)
 @modal.concurrent(max_inputs=32)
 @modal.web_server(8090, startup_timeout=10 * 60)
 def engine():
-    # The organisers' entrypoint probes EGL and falls back to OSMesa (CPU) if needed.
-    subprocess.Popen(["sh", "/app/docker-entrypoint.sh"], cwd="/app")
+    _start_engine()
+
+
+@debug_app.function(
+    gpu=["L4", "A10G", "T4", "L40S"],
+    timeout=24 * 60 * 60,
+    scaledown_window=15 * 60,
+    max_containers=1,
+)
+@modal.concurrent(max_inputs=32)
+@modal.web_server(8090, startup_timeout=10 * 60)
+def engine_debug():
+    _start_engine()
