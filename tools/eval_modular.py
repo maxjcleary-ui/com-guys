@@ -13,6 +13,14 @@ TASK = "bolt_to_tray"
 ACT_BUDGET = 60
 
 
+def engine_schema():
+    try:
+        from rc_engine import schema
+    except ImportError as exc:
+        raise RuntimeError("The local evaluator requires the Reality Check engine on the import path.") from exc
+    return schema
+
+
 class CameraFrames(Mapping):
     def __init__(self, env):
         self.env = env
@@ -28,20 +36,19 @@ class CameraFrames(Mapping):
         return iter(self.cameras)
 
     def __getitem__(self, name):
-        from rc_engine.schema import _jpeg_b64
-
+        if name not in self.cameras:
+            raise KeyError(name)
         if name not in self.frames:
             if self.env.step_count != self.step:
                 raise RuntimeError("cannot render a camera after advancing its observation")
             start = perf_counter()
-            self.frames[name] = _jpeg_b64(self.env._grab(self.env.data, name, self.cameras[name]), 90)
+            self.frames[name] = engine_schema()._jpeg_b64(self.env._grab(self.env.data, name, self.cameras[name]), 90)
             self.seconds += perf_counter() - start
         return self.frames[name]
 
 
 def run_seed(env, policy, seed, steps):
-    from rc_engine.schema import SCHEMA_VERSION, encode_proprio, parse_action
-
+    schema = engine_schema()
     env.configure_episode("three_view", steps)
     env.render = False
     raw = env.reset(seed)
@@ -55,14 +62,14 @@ def run_seed(env, policy, seed, steps):
     while result is None or not result.done:
         images = CameraFrames(env)
         observation = {
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": schema.SCHEMA_VERSION,
             "episode_id": episode_id,
             "step": env.step_count,
             "task_id": env.spec.policy_task_id(),
             "instruction": instruction,
             "images": images,
             "goal": goal,
-            "proprio": encode_proprio(raw),
+            "proprio": schema.encode_proprio(raw),
         }
         start = perf_counter()
         action = policy.act(observation)
@@ -70,7 +77,7 @@ def run_seed(env, policy, seed, steps):
         calls += 1
         if act_time >= ACT_BUDGET:
             break
-        actions = parse_action(action)
+        actions = schema.parse_action(action)
         for item in actions:
             result = env.step(item)
             for key in clamped:
@@ -122,7 +129,10 @@ def main():
     os.environ.setdefault("MUJOCO_GL", "egl")
     os.environ.setdefault("RC_RENDER_OFFSAMPLES", "0")
     os.environ["RC_WEIGHTS_DIR"] = str((args.weights or root / "policy" / "modular").resolve())
-    from rc_engine.tasks.tabletop import TabletopEnv, load_task_file
+    try:
+        from rc_engine.tasks.tabletop import TabletopEnv, load_task_file
+    except ImportError as exc:
+        parser.error(f"could not import the Reality Check engine from --pack: {exc}")
     from policy.modular import ModularPolicy
 
     policy = ModularPolicy()

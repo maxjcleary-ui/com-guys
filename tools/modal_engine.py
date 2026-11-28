@@ -16,7 +16,10 @@ Not part of the submitted policy. Judging ignores this file.
 
 import subprocess
 
-import modal
+try:
+    import modal
+except ImportError as exc:
+    raise ImportError("Install the optional modal package to run the Modal engine tool.") from exc
 
 # The organisers' public contestant pack. Pin a commit for reproducibility if you like.
 PACK_REPO = "https://github.com/lucasucal/reality-check-contestants"
