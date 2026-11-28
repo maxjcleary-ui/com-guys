@@ -12,6 +12,7 @@ They are **not** the organisers' hidden tasks. Nothing here is part of the submi
 | `scripts/make_packs.py` | Writes the three packs (edit this to add tasks) |
 | `scripts/render_dataset.py` | Resets every task × seed in the engine, saves the 3 camera views + ground-truth poses |
 | `scripts/flux_modal.py` | FLUX.2 [klein] 4B on a Modal GPU: restyles rendered frames (rooms, light, surfaces) |
+| `scripts/bfl_edit.py` | FLUX 3 Image via the Black Forest Labs API (paid credits, needs `BFL_API_KEY`) |
 | `scripts/gallery.py` | One HTML page with renders, FLUX variants and labels |
 | `scripts/heldout_eval.py` | Scores a running policy on public + mock tasks with the judges' weighting |
 
@@ -72,6 +73,17 @@ python scripts/gallery.py   # → gallery.html
 FLUX.2 [klein] 4B is Apache-2.0 and ungated (no HF token). It runs on an L40S at about 1 s per image. It keeps
 part positions well, but it sometimes recolours the fixture or adds objects, so review frames (gallery) before
 using them as labelled training data. Use FLUX offline only; never in the submitted policy.
+
+**BFL API (FLUX 3 Image).** Same job through our Black Forest Labs account. It costs credits (logged as `cost` in
+`index.jsonl`, 1 credit = $0.01), so start with one frame:
+
+```sh
+python scripts/bfl_edit.py --credits                                   # remaining balance
+python scripts/bfl_edit.py --src out/mock_a --dst synth_bfl/mock_a --limit 1 --per-image 1
+```
+
+Training later: FLUX 3 Action (open 7B world-action model, `black-forest-labs/flux-action`) fine-tunes on
+demonstrations (frames + actions). It needs a custom UR12e head; check its licence before it goes into `/weights`.
 
 ## Eval
 
