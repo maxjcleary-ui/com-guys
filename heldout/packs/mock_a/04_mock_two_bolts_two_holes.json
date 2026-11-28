@@ -1,0 +1,70 @@
+{
+ "task_id": "mock_two_bolts_two_holes",
+ "kind": "tabletop",
+ "visibility": "hidden",
+ "wire_id": "4",
+ "part_manifest": "parts/manifest.json",
+ "description": "MOCK (our guess, not an organiser task). M16x50 into bore_m16 and the new M22x65 into bore_m24.",
+ "instructions": [
+  "Insert both bolts into the holes that match their sizes.",
+  "Put each bolt in the hole that fits it.",
+  "Seat the smaller bolt and the larger bolt in their matching holes."
+ ],
+ "parts": [
+  {
+   "id": "small",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": {
+     "lying": 7,
+     "leaning": 3
+    }
+   }
+  },
+  {
+   "id": "large",
+   "part": "bolt_m22x65",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.34
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "small",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "large",
+   "seat": "bore_m24"
+  }
+ ],
+ "spawn_swap": true,
+ "clutter": [
+  {
+   "part": "washer_m12"
+  },
+  {
+   "part": "nut_m14"
+  }
+ ]
+}

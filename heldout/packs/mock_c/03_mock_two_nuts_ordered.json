@@ -1,0 +1,66 @@
+{
+ "task_id": "mock_two_nuts_ordered",
+ "kind": "tabletop",
+ "visibility": "hidden",
+ "wire_id": "3",
+ "part_manifest": "parts/manifest.json",
+ "description": "MOCK (our guess, not an organiser task). M24 nut into hex_m24 then M36 nut into hex_m36 (ordered).",
+ "instructions": [
+  "Put the smaller nut in its hex pocket first, then the larger nut in its pocket.",
+  "Seat the small nut, then the big nut, each in the pocket that matches it."
+ ],
+ "parts": [
+  {
+   "id": "small",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  },
+  {
+   "id": "big",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.34
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "small",
+   "seat": "hex_m24"
+  },
+  {
+   "part": "big",
+   "seat": "hex_m36"
+  }
+ ],
+ "ordered": true,
+ "spawn_swap": true,
+ "clutter": [
+  {
+   "part": "nut_m10"
+  },
+  {
+   "part": "washer_m18"
+  }
+ ]
+}

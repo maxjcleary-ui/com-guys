@@ -1,0 +1,85 @@
+{
+ "task_id": "mock_largest_nut_m33_trap",
+ "kind": "tabletop",
+ "visibility": "hidden",
+ "wire_id": "4",
+ "part_manifest": "parts/manifest.json",
+ "description": "MOCK (our guess, not an organiser task). M36 nut into hex_m36; the new M33 nut fits hex_m30 loosely and is a decoy.",
+ "instructions": [
+  "Seat the largest nut in the hex pocket that matches its size.",
+  "Put the biggest nut in its matching pocket.",
+  {
+   "text": "Seat the nut nearer the robot in the hex pocket that matches its size.",
+   "when": [
+    "nearest:nut:robot"
+   ]
+  }
+ ],
+ "parts": [
+  {
+   "id": "nut",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": {
+     "lying": 7,
+     "on_edge": 3
+    }
+   }
+  },
+  {
+   "id": "decoy",
+   "part": "nut_m33",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.34
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": {
+     "lying": 1,
+     "on_edge": 1
+    }
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "nut",
+   "seat": "hex_m36"
+  }
+ ],
+ "decoys": [
+  {
+   "part": "decoy",
+   "not_in": [
+    "hex_m24",
+    "hex_m30",
+    "hex_m36"
+   ]
+  }
+ ],
+ "spawn_swap": true,
+ "clutter": [
+  {
+   "part": "washer_m27"
+  },
+  {
+   "part": "washer_m30"
+  }
+ ]
+}

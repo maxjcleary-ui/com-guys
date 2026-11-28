@@ -1,0 +1,76 @@
+{
+ "task_id": "mock_leaning_nut_m30_pocket",
+ "kind": "tabletop",
+ "visibility": "hidden",
+ "wire_id": "1",
+ "part_manifest": "parts/manifest.json",
+ "description": "MOCK (our guess, not an organiser task). M30 nut, often leaning on the fixture, into hex_m30; M27 nut (new) is a decoy.",
+ "instructions": [
+  "Seat the M30 nut in the hex pocket that matches it.",
+  "Put the larger nut in its matching hex pocket.",
+  "Place the bigger nut in the pocket that fits it."
+ ],
+ "parts": [
+  {
+   "id": "nut",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": {
+     "lying": 5,
+     "on_edge": 3
+    }
+   }
+  },
+  {
+   "id": "decoy",
+   "part": "nut_m27",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.34
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "nut",
+   "seat": "hex_m30"
+  }
+ ],
+ "decoys": [
+  {
+   "part": "decoy",
+   "not_in": [
+    "hex_m24",
+    "hex_m30",
+    "hex_m36"
+   ]
+  }
+ ],
+ "spawn_swap": true,
+ "clutter": [
+  {
+   "part": "washer_m24"
+  },
+  {
+   "part": "washer_m30"
+  }
+ ]
+}

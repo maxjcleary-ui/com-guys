@@ -1,0 +1,78 @@
+{
+ "task_id": "mock_three_bolts",
+ "kind": "tabletop",
+ "visibility": "hidden",
+ "wire_id": "1",
+ "part_manifest": "parts/manifest.json",
+ "description": "MOCK (our guess, not an organiser task). All three public bolts into their holes.",
+ "instructions": [
+  "Insert every bolt into the hole that matches its size.",
+  "Put all three bolts in their matching holes.",
+  "Seat each bolt in the hole that fits it."
+ ],
+ "parts": [
+  {
+   "id": "small",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.13
+    ],
+    "jitter": [
+     0.02,
+     0.01
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  },
+  {
+   "id": "mid",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.27
+    ],
+    "jitter": [
+     0.02,
+     0.01
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  },
+  {
+   "id": "big",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.86,
+     -0.36
+    ],
+    "jitter": [
+     0.02,
+     0.01
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "small",
+   "seat": "bore_m16"
+  },
+  {
+   "part": "mid",
+   "seat": "bore_m24"
+  },
+  {
+   "part": "big",
+   "seat": "bore_m30"
+  }
+ ],
+ "spawn_swap": true
+}

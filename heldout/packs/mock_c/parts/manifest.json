@@ -1,0 +1,779 @@
+{
+ "units": "metres",
+ "source": {
+  "dataset": "https://huggingface.co/datasets/projectsim/simready-hardware",
+  "revision": "827f45cdffe63ae699351fdba58c50de73e4d40a",
+  "license": "CC-BY-4.0",
+  "converter": "com-guys/heldout/scripts/convert_extra.py"
+ },
+ "note": "Extra SimReady Hardware parts for mock task packs. Attribution: 'SimReady Hardware' by projectsim, CC-BY-4.0.",
+ "parts": [
+  {
+   "file": "bolt_m18x55.obj",
+   "kind": "bolt",
+   "diameter": 0.018,
+   "length": 0.055,
+   "head_height": 0.0115,
+   "across_flats": 0.027,
+   "size": "M18",
+   "standard": "ISO4017",
+   "source": "bolt_iso4017_m18x2p5_l55",
+   "triangles": 6000,
+   "source_triangles": 14760,
+   "volume_m3": 1.8920603768611372e-05,
+   "com": [
+    0.007054426,
+    -3.983e-06,
+    2.077e-06
+   ],
+   "inertia_per_density": [
+    1.1278932574860682e-09,
+    8.480369876655917e-09,
+    8.480271394025729e-09,
+    3.0193795504215387e-12,
+    -2.5400854039663086e-13,
+    1.1437657962488975e-13
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "head",
+     "radius": 0.0135,
+     "half_height": 0.00575,
+     "pos": [
+      0.0275,
+      0,
+      0
+     ],
+     "axis": [
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "shape": "cylinder",
+     "name": "shank",
+     "radius": 0.009,
+     "half_height": 0.0275,
+     "pos": [
+      -0.00575,
+      0,
+      0
+     ],
+     "axis": [
+      1,
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "bolt_m22x65.obj",
+   "kind": "bolt",
+   "diameter": 0.022,
+   "length": 0.065,
+   "head_height": 0.014,
+   "across_flats": 0.034,
+   "size": "M22",
+   "standard": "ISO4017",
+   "source": "bolt_iso4017_m22x2p5_l65",
+   "triangles": 6000,
+   "source_triangles": 20350,
+   "volume_m3": 3.526768310560999e-05,
+   "com": [
+    0.008742592,
+    -4.96e-06,
+    3.284e-06
+   ],
+   "inertia_per_density": [
+    3.3481165836637172e-09,
+    2.2424298120475477e-08,
+    2.242387109539804e-08,
+    2.6059858383083064e-12,
+    2.0635730719439053e-12,
+    2.2541141875405059e-13
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "head",
+     "radius": 0.017,
+     "half_height": 0.007,
+     "pos": [
+      0.0325,
+      0,
+      0
+     ],
+     "axis": [
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "shape": "cylinder",
+     "name": "shank",
+     "radius": 0.011,
+     "half_height": 0.0325,
+     "pos": [
+      -0.007,
+      0,
+      0
+     ],
+     "axis": [
+      1,
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "bolt_m27x80.obj",
+   "kind": "bolt",
+   "diameter": 0.027,
+   "length": 0.08,
+   "head_height": 0.017,
+   "across_flats": 0.041,
+   "size": "M27",
+   "standard": "ISO4017",
+   "source": "bolt_iso4017_m27x3_l80",
+   "triangles": 6000,
+   "source_triangles": 21022,
+   "volume_m3": 6.430042232652301e-05,
+   "com": [
+    0.010242396,
+    -7.339e-06,
+    4.96e-07
+   ],
+   "inertia_per_density": [
+    8.878578211123433e-09,
+    6.154498931731788e-08,
+    6.154417502998833e-08,
+    1.7830475256676298e-12,
+    -7.05602556646457e-12,
+    4.472359591103655e-13
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "head",
+     "radius": 0.0205,
+     "half_height": 0.0085,
+     "pos": [
+      0.04,
+      0,
+      0
+     ],
+     "axis": [
+      1,
+      0,
+      0
+     ]
+    },
+    {
+     "shape": "cylinder",
+     "name": "shank",
+     "radius": 0.0135,
+     "half_height": 0.04,
+     "pos": [
+      -0.0085,
+      0,
+      0
+     ],
+     "axis": [
+      1,
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "file": "nut_m10.obj",
+   "kind": "nut",
+   "across_flats": 0.016,
+   "thickness": 0.008400000000000001,
+   "hole": 0.01,
+   "size": "M10",
+   "standard": "ISO4032",
+   "source": "nut_iso4032_m10x1p5",
+   "triangles": 2498,
+   "source_triangles": 7424,
+   "collision_mesh": "nut_m10_hull.obj",
+   "hull_vertices": 60,
+   "volume_m3": 1.3010715935527827e-06,
+   "com": [
+    -8.161e-06,
+    -2.654e-06,
+    -1e-09
+   ],
+   "inertia_per_density": [
+    3.7404866811523666e-11,
+    3.740295933551093e-11,
+    5.978889090135924e-11,
+    6.234852437300433e-16,
+    8.202657990083042e-15,
+    -2.5231268063886076e-14
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.008,
+     "half_height": 0.004200000000000001,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "file": "nut_m14.obj",
+   "kind": "nut",
+   "across_flats": 0.022,
+   "thickness": 0.0128,
+   "hole": 0.014,
+   "size": "M14",
+   "standard": "ISO4032",
+   "source": "nut_iso4032_m14x2",
+   "triangles": 2500,
+   "source_triangles": 7958,
+   "collision_mesh": "nut_m14_hull.obj",
+   "hull_vertices": 60,
+   "volume_m3": 3.679362478147646e-06,
+   "com": [
+    -4.118e-06,
+    1.333e-06,
+    -1.4e-08
+   ],
+   "inertia_per_density": [
+    2.1092965613281602e-10,
+    2.108939688064062e-10,
+    3.2305309068211283e-10,
+    -1.2941423096506644e-14,
+    -8.178794391256415e-14,
+    -2.520338967051355e-13
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.011,
+     "half_height": 0.0064,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "file": "nut_m18.obj",
+   "kind": "nut",
+   "across_flats": 0.027,
+   "thickness": 0.0158,
+   "hole": 0.018,
+   "size": "M18",
+   "standard": "ISO4032",
+   "source": "nut_iso4032_m18x2p5",
+   "triangles": 2498,
+   "source_triangles": 8320,
+   "collision_mesh": "nut_m18_hull.obj",
+   "hull_vertices": 60,
+   "volume_m3": 6.519302839678342e-06,
+   "com": [
+    -8.2e-07,
+    5.03e-07,
+    -2e-09
+   ],
+   "inertia_per_density": [
+    5.74677276092967e-10,
+    5.746235621745162e-10,
+    8.832664938101944e-10,
+    -5.708491492594854e-14,
+    -4.896028417743564e-13,
+    -7.712791656603328e-13
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.0135,
+     "half_height": 0.0079,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "file": "nut_m22.obj",
+   "kind": "nut",
+   "across_flats": 0.034,
+   "thickness": 0.019399999999999997,
+   "hole": 0.022,
+   "size": "M22",
+   "standard": "ISO4032",
+   "source": "nut_iso4032_m22x2p5",
+   "triangles": 2500,
+   "source_triangles": 13310,
+   "collision_mesh": "nut_m22_hull.obj",
+   "hull_vertices": 60,
+   "volume_m3": 1.289543981887566e-05,
+   "com": [
+    -9.751e-06,
+    -1.0371e-05,
+    -7e-09
+   ],
+   "inertia_per_density": [
+    1.7733611311968179e-09,
+    1.77334887250886e-09,
+    2.7509562665406123e-09,
+    -7.023546483472272e-14,
+    2.0809913293694314e-13,
+    -1.9574432063128766e-13
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.017,
+     "half_height": 0.009699999999999999,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "file": "nut_m27.obj",
+   "kind": "nut",
+   "across_flats": 0.041,
+   "thickness": 0.0238,
+   "hole": 0.027,
+   "size": "M27",
+   "standard": "ISO4032",
+   "source": "nut_iso4032_m27x3",
+   "triangles": 2500,
+   "source_triangles": 13650,
+   "collision_mesh": "nut_m27_hull.obj",
+   "hull_vertices": 60,
+   "volume_m3": 2.2558138897152565e-05,
+   "com": [
+    -3.57e-06,
+    -1.6824e-05,
+    -2.4e-08
+   ],
+   "inertia_per_density": [
+    4.580708864417644e-09,
+    4.580042919660141e-09,
+    7.066419281007084e-09,
+    -1.4732752102998676e-13,
+    -1.614404359530148e-12,
+    3.428395102973728e-13
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.0205,
+     "half_height": 0.0119,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "file": "nut_m33.obj",
+   "kind": "nut",
+   "across_flats": 0.05,
+   "thickness": 0.0287,
+   "hole": 0.033,
+   "size": "M33",
+   "standard": "ISO4032",
+   "source": "nut_iso4032_m33x3p5",
+   "triangles": 2500,
+   "source_triangles": 14652,
+   "collision_mesh": "nut_m33_hull.obj",
+   "hull_vertices": 60,
+   "volume_m3": 4.022555426023046e-05,
+   "com": [
+    5.347e-06,
+    -7.326e-06,
+    -4.3e-08
+   ],
+   "inertia_per_density": [
+    1.2111566126475727e-08,
+    1.2111590055046633e-08,
+    1.8792975630467934e-08,
+    -7.054448351297648e-14,
+    -8.530969917399004e-12,
+    -6.206322391725799e-12
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.025,
+     "half_height": 0.01435,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "file": "washer_m14.obj",
+   "kind": "washer",
+   "inner_diameter": 0.015,
+   "outer_diameter": 0.028,
+   "thickness": 0.0025,
+   "size": "M14",
+   "standard": "DIN125A",
+   "source": "washer_din125a_m14",
+   "triangles": 1008,
+   "source_triangles": 1008,
+   "volume_m3": 1.0971390881517817e-06,
+   "com": [
+    0.0,
+    -0.0,
+    -0.0
+   ],
+   "inertia_per_density": [
+    6.973109031367808e-11,
+    6.973109199530742e-11,
+    1.3831932909216068e-10,
+    0.0,
+    0.0,
+    1.1689724465669376e-27
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.014,
+     "half_height": 0.00125,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "file": "washer_m18.obj",
+   "kind": "washer",
+   "inner_diameter": 0.019,
+   "outer_diameter": 0.034,
+   "thickness": 0.003,
+   "size": "M18",
+   "standard": "DIN125A",
+   "source": "washer_din125a_m18",
+   "triangles": 1008,
+   "source_triangles": 1008,
+   "volume_m3": 1.8723984108993586e-06,
+   "com": [
+    -0.0,
+    0.0,
+    0.0
+   ],
+   "inertia_per_density": [
+    1.7885751769268047e-10,
+    1.7885751073145184e-10,
+    3.549064308077831e-10,
+    1.5457032632927792e-33,
+    2.9485564150427004e-27,
+    6.824121694823963e-27
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.017,
+     "half_height": 0.0015,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "file": "washer_m22.obj",
+   "kind": "washer",
+   "inner_diameter": 0.023,
+   "outer_diameter": 0.039,
+   "thickness": 0.003,
+   "size": "M22",
+   "standard": "DIN125A",
+   "source": "washer_din125a_m22",
+   "triangles": 1008,
+   "source_triangles": 1008,
+   "volume_m3": 2.3363763707526686e-06,
+   "com": [
+    -0.0,
+    -0.0,
+    -0.0
+   ],
+   "inertia_per_density": [
+    3.0097647043058465e-10,
+    3.00976467758165e-10,
+    5.984483736326204e-10,
+    5.933963641395841e-34,
+    7.819941739080598e-28,
+    7.474509796090381e-27
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.0195,
+     "half_height": 0.0015,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "file": "washer_m27.obj",
+   "kind": "washer",
+   "inner_diameter": 0.028,
+   "outer_diameter": 0.05,
+   "thickness": 0.004,
+   "size": "M27",
+   "standard": "DIN125A",
+   "source": "washer_din125a_m27",
+   "triangles": 1008,
+   "source_triangles": 1008,
+   "volume_m3": 5.388739070727609e-06,
+   "com": [
+    -0.0,
+    0.0,
+    0.0
+   ],
+   "inertia_per_density": [
+    1.1127654012744306e-09,
+    1.1127653697851054e-09,
+    2.2111608002042622e-09,
+    6.992034740061966e-33,
+    2.593245042776892e-26,
+    -1.478788408706535e-25
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.025,
+     "half_height": 0.002,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "file": "washer_m10.obj",
+   "kind": "washer",
+   "inner_diameter": 0.0105,
+   "outer_diameter": 0.02,
+   "thickness": 0.002,
+   "size": "M10",
+   "standard": "ISO7089",
+   "source": "washer_iso7089_m10",
+   "triangles": 1008,
+   "source_triangles": 1008,
+   "volume_m3": 4.5494962670766474e-07,
+   "com": [
+    -0.0,
+    -0.0,
+    -0.0
+   ],
+   "inertia_per_density": [
+    1.4654266479863635e-11,
+    1.4654265532003624e-11,
+    2.9005232260728815e-11,
+    2.104672031332101e-34,
+    -1.2786810169284334e-27,
+    -6.687705742546715e-27
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.01,
+     "half_height": 0.001,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "file": "washer_m24.obj",
+   "kind": "washer",
+   "inner_diameter": 0.025,
+   "outer_diameter": 0.044,
+   "thickness": 0.004,
+   "size": "M24",
+   "standard": "ISO7089",
+   "source": "washer_iso7089_m24",
+   "triangles": 1008,
+   "source_triangles": 1008,
+   "volume_m3": 4.11692131409992e-06,
+   "com": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "inertia_per_density": [
+    6.641809128313289e-10,
+    6.641809000134419e-10,
+    1.3173833560071702e-09,
+    2.846142640552761e-33,
+    -4.496188236798395e-27,
+    1.356119340485197e-26
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.022,
+     "half_height": 0.002,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "file": "washer_m30.obj",
+   "kind": "washer",
+   "inner_diameter": 0.031,
+   "outer_diameter": 0.056,
+   "thickness": 0.004,
+   "size": "M30",
+   "standard": "ISO7089",
+   "source": "washer_iso7089_m30",
+   "triangles": 1008,
+   "source_triangles": 1008,
+   "volume_m3": 6.830132412785727e-06,
+   "com": [
+    -0.0,
+    -0.0,
+    0.0
+   ],
+   "inertia_per_density": [
+    1.7573229042202384e-09,
+    1.757322949342657e-09,
+    3.4964321671287986e-09,
+    0.0,
+    0.0,
+    -7.428278621887315e-26
+   ],
+   "colliders": [
+    {
+     "shape": "cylinder",
+     "name": "body",
+     "radius": 0.028,
+     "half_height": 0.002,
+     "pos": [
+      0,
+      0,
+      0
+     ],
+     "axis": [
+      0,
+      0,
+      1
+     ]
+    }
+   ]
+  }
+ ]
+}

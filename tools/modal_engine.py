@@ -11,10 +11,17 @@ Check it with:  curl <URL>/healthz   and   curl <URL>/tasks
 Point the practice runner (or your own data-generation script) at that URL
 instead of http://127.0.0.1:8090.
 
+Mock hidden tasks (heldout/packs/*): pick one pack at deploy time, e.g.
+    RC_TASK_PACK=mock_a modal deploy tools/modal_engine.py
+The engine then also serves that pack's 4 tasks and its mock eval profile
+(reset with {"options": {"profile": "eval"}}).
+
 Not part of the submitted policy. Judging ignores this file.
 """
 
+import os
 import subprocess
+from pathlib import Path
 
 import modal
 
@@ -40,8 +47,10 @@ image = (
             "RC_ENGINE_PORT": "8090",
             "RC_EMBODIMENT": "ur12e_robotiq_2f140",
             "NVIDIA_DRIVER_CAPABILITIES": "all",
+            "RC_TASK_PACK": os.environ.get("RC_TASK_PACK", ""),  # read at deploy time
         }
     )
+    .add_local_dir(Path(__file__).resolve().parent.parent / "heldout" / "packs", "/packs")
 )
 
 app = modal.App("rc-engine", image=image)
@@ -57,4 +66,6 @@ app = modal.App("rc-engine", image=image)
 @modal.web_server(8090, startup_timeout=10 * 60)
 def engine():
     # The organisers' entrypoint probes EGL and falls back to OSMesa (CPU) if needed.
-    subprocess.Popen(["sh", "/app/docker-entrypoint.sh"], cwd="/app")
+    pack = os.environ.get("RC_TASK_PACK", "")
+    args = ["--task-packs", f"/packs/{pack}"] if pack else []
+    subprocess.Popen(["sh", "/app/docker-entrypoint.sh", *args], cwd="/app")
