@@ -11,12 +11,19 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "rc_sdk"))
 from policy.modular import ModularPolicy, overhead
+from policy.modular.bolt_skill import bore_request
 from policy.modular.fixture_skill import goal_nut_size, nut_request
 from policy.modular.motion import FLANGE_SPEED, HOME_Q, Motion
 from policy.modular.vision import Part, Scene
 
 
 class ModularTests(unittest.TestCase):
+    def test_bore_requests_select_metric_or_relative_bolt(self):
+        self.assertEqual(bore_request("insert the m16x50 bolt into its matching bore"), 16)
+        self.assertEqual(bore_request("put the shorter of the two bolts in its hole"), 0)
+        self.assertIsNone(bore_request("put the m24 bolt in the tray"))
+        self.assertIsNone(bore_request("put the m20 bolt in its bore"))
+
     def test_nut_request_requires_a_matching_pocket_destination(self):
         self.assertEqual(nut_request("seat the nut in its matching hex pocket"), 0)
         self.assertEqual(nut_request("seat the m24 nut in its hex pocket"), 24)

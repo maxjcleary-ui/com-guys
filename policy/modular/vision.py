@@ -238,7 +238,7 @@ def perceive(images, goals, kind):
                  np.r_[rotation[:, 1], 0.])
 
 
-def refine_washer(image, proprio, center):
+def wrist_patch(image, proprio, center, height):
     camera_image = decode(image)
     if camera_image is None:
         return None
@@ -247,12 +247,17 @@ def refine_washer(image, proprio, center):
     axes = np.hstack((rotation @ [0., -1., 0.], rotation @ [-.92388, 0., .38268]))
     camera = Camera("wrist", position, axes)
     camera.focal = 180. / np.tan(np.deg2rad(61.1 / 2))
-    # Sample the table in metric pixels, with the washer's upper face at a known height.
     grid = (np.arange(121) - 60) * .001
     x, y = np.meshgrid(center[0] + grid, center[1] + grid)
-    points = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, TABLE_Z + .005)))
+    points = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, height)))
     pixels = camera.project(points).astype(np.float32).reshape(*x.shape, 2)
-    patch = cv2.remap(camera_image, pixels, None, cv2.INTER_LINEAR)
+    return cv2.remap(camera_image, pixels, None, cv2.INTER_LINEAR)
+
+
+def refine_washer(image, proprio, center):
+    patch = wrist_patch(image, proprio, center, TABLE_Z + .005)
+    if patch is None:
+        return None
     gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
     gray[patch.max(axis=2) - patch.min(axis=2) > 45] = 0
     # A bright annulus with a dark bore is more distinctive than a bright connected component.

@@ -7,9 +7,10 @@ import re
 import numpy as np
 from rc_sdk.policy import Policy
 
+from .bolt_skill import BOLTS, bolt_target, bore_request, refine_bore
 from .fixture_skill import NUTS, nut_request, nut_target
 from .motion import HOME_Q, Motion, delta
-from .vision import perceive, refine_washer
+from .vision import perceive, refine_washer, unit
 
 ZERO = np.zeros(6)
 UP = np.array([0., 0., 1.])
@@ -45,9 +46,11 @@ class ModularPolicy(Policy):
         self.kind = None
         self.waypoints = {}
         self.attempts = 0
+        self.bolt_observed = None
+        self.bore_plan = None
 
-    def _moves(self, position, orientation, *, near):
-        q = self.commanded.copy()
+    def _moves(self, position, orientation, *, near, start_q=None):
+        q = self.commanded.copy() if start_q is None else start_q.copy()
         start, _ = self.motion.palm(q)
         points = (
             np.linspace(start, position, max(2, int(np.ceil(np.linalg.norm(start - position) / .025)) + 1))[1:]
@@ -136,14 +139,101 @@ class ModularPolicy(Policy):
         }
         return True
 
-    def _advance(self, observation):
-        if self.stage == "approach":
-            size = nut_request(observation["instruction"].casefold())
-            configured = self._configure(observation) if size is None else self._configure_nut(observation, size)
-            if not configured:
+    def _configure_bolt_insertion(self):
+        target = self.bolt_observed
+        self.bolt_observed = None
+        if target is None:
+            return False
+        center, axis, bore, size = target
+        _, length, head_height, _, _, mouth = BOLTS[size]
+        _, current_orientation = self.motion.palm(self.commanded)
+        along = axis if axis @ current_orientation[:, 0] >= 0 else -axis
+        approach = unit(-UP + axis[2] * axis)
+        orientation = np.column_stack((along, np.cross(approach, along), approach))
+        grab_offset = .5 * (length - head_height) - .012
+        grip = center + grab_offset * axis - .127 * approach
+        extract = grip - .055 * approach if axis[2] < -.45 else None
+        lift = grip + .14 * UP if extract is None else extract + .13 * UP
+        view_orientation = overhead(np.array([1., 0., 0.]), current_orientation[:, 0])
+        self.kind = "bore"
+        self.bore_plan = (bore, mouth, .5 * (length + head_height) + grab_offset,
+                          UP if along @ axis > 0 else -UP, size)
+        self.waypoints = {
+            "inspect": (bore + .275 * UP, view_orientation),
+            "approach": (lift, orientation),
+            "top_grasp": (grip, orientation),
+            "lift": (lift, orientation),
+        }
+        if extract is not None:
+            self.waypoints["extract"] = (extract, orientation)
+        return True
+
+    def _align_bore(self, observation):
+        bore, mouth, tip_span, up, _ = self.bore_plan
+        refined = refine_bore(observation["images"]["wrist"], observation["proprio"], bore, mouth)
+        if refined is None:
+            return False
+        for direction in ([0., 1., 0.], [1., 0., 0.], [0., -1., 0.]):
+            inward = np.array(direction)
+            orientation = np.column_stack((up, np.cross(inward, up), inward))
+            point = refined - .127 * inward
+            above = point + (tip_span + .105) * UP
+            drop = point + (tip_span - .012) * UP
+            q = self.motion.solve(self.commanded, above, orientation)
+            if q is not None and self.motion.solve(q, drop, orientation) is not None:
+                self.waypoints.update(transport=(above, orientation), place_tray=(drop, orientation),
+                                      retreat=(above, orientation))
+                return True
+        return False
+
+    def _grasped(self, observation):
+        width = observation["proprio"]["gripper"]
+        if self.kind != "bore":
+            return width >= .11
+        size = self.bore_plan[-1]
+        return .09 <= width <= {16: .23, 24: .31, 30: .37}[size]
+
+    def _transport_bolt(self):
+        start, pick_orientation = self.motion.palm(self.commanded)
+        above, place_orientation = self.waypoints["transport"]
+        height = max(start[2], above[2]) + .095
+        raised = np.r_[start[:2], height]
+        over_bore = np.r_[above[:2], height]
+        q = self.commanded.copy()
+        moves = []
+        for point, orientation in ((raised, pick_orientation), (raised, place_orientation),
+                                   (over_bore, place_orientation), (above, place_orientation)):
+            segment = self._moves(point, orientation, near=True, start_q=q)
+            if segment is None:
                 self.stage = "hold"
                 return
-            self._waypoint("approach", "top_grasp", near=False, settle=6)
+            q += np.sum([action["values"] for action in segment], axis=0)
+            moves.extend(segment)
+        self._queue(moves, 8, "place_tray", limit=3)
+
+    def _advance(self, observation):
+        finish = "bore_start" if self.bolt_observed is not None else "hold"
+        if self.stage == "approach":
+            instruction = observation["instruction"].casefold()
+            size = nut_request(instruction)
+            request = bore_request(instruction)
+            if request is not None:
+                self.bolt_observed = bolt_target(observation["images"], observation["goal"], request)
+            configured = self._configure(observation) if size is None else self._configure_nut(observation, size)
+            if not configured:
+                self.stage = "bore_start" if self.bolt_observed is not None else "hold"
+            else:
+                self._waypoint("approach", "top_grasp", near=False, settle=6)
+        elif self.stage == "bore_start":
+            if self._configure_bolt_insertion():
+                self._waypoint("inspect", "bore_align", near=False, settle=8)
+            else:
+                self.stage = "hold"
+        elif self.stage == "bore_align":
+            if self._align_bore(observation):
+                self._waypoint("approach", "top_grasp", near=False, settle=6)
+            else:
+                self.stage = "hold"
         elif self.stage == "top_grasp":
             if self.kind == "washer":
                 point, orientation = self.waypoints["top_grasp"]
@@ -157,25 +247,36 @@ class ModularPolicy(Policy):
             self.gripper = 0.
             self._queue([], 20, "grasp_check", limit=4)
         elif self.stage == "grasp_check":
-            if observation["proprio"]["gripper"] < .11:
+            if not self._grasped(observation):
                 self.gripper = 1.
                 retry = self.kind == "washer" and self.attempts < 2
-                self._waypoint("lift", "top_grasp" if retry else "hold", near=True, settle=8)
+                self._waypoint("lift", "top_grasp" if retry else finish, near=True, settle=8)
+            elif self.kind == "bore" and "extract" in self.waypoints:
+                self._waypoint("extract", "extracted", near=True, settle=8)
             else:
                 self._waypoint("lift", "lift_check", near=True, settle=8)
-        elif self.stage == "lift_check":
-            if observation["proprio"]["gripper"] < .11:
+        elif self.stage == "extracted":
+            if not self._grasped(observation):
                 self.gripper = 1.
-                self.stage = "hold"
+            self._waypoint("lift", "lift_check" if self.gripper == 0. else "hold", near=True, settle=8)
+        elif self.stage == "lift_check":
+            if not self._grasped(observation):
+                self.gripper = 1.
+                self.stage = finish
+            elif self.kind == "bore":
+                self._transport_bolt()
             else:
                 self._waypoint("transport", "place_tray", near=False, settle=8)
         elif self.stage == "place_tray":
-            self._waypoint("place_tray", "release", near=True, settle=8)
+            if self.kind == "bore" and not self._grasped(observation):
+                self.stage = "hold"
+            else:
+                self._waypoint("place_tray", "release", near=True, settle=8)
         elif self.stage == "release":
             self.gripper = 1.
             self._queue([], 22, "retreat", limit=4)
         elif self.stage == "retreat":
-            self._waypoint("retreat", "hold", near=True, settle=6)
+            self._waypoint("retreat", finish, near=True, settle=6)
 
     def act(self, observation):
         episode_id, step = observation["episode_id"], observation["step"]
