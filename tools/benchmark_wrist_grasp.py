@@ -118,6 +118,35 @@ def _draw_panel(img: np.ndarray, label: str, border_color: tuple[int, int, int])
     return np.vstack((np.asarray(pil), out))
 
 
+def _save_keyframe_strip(
+    title: str,
+    cw: np.ndarray,
+    cs: np.ndarray,
+    lw: np.ndarray,
+    ls: np.ndarray,
+    border_rgb: tuple[int, int, int],
+    out_path: Path,
+) -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    w, h = 320, 180
+    hdr = 22
+    canvas = Image.new("RGB", (w * 4, h + hdr), (18, 22, 28))
+    draw = ImageDraw.Draw(canvas)
+    for col, (arr, sub) in enumerate(
+        (
+            (cw, f"{title} | Close (wrist)"),
+            (cs, "Close (left side)"),
+            (lw, "Lift+Hold (wrist)"),
+            (ls, "Lift+Hold (left side)"),
+        )
+    ):
+        im = Image.fromarray(arr).resize((w, h), Image.Resampling.BILINEAR)
+        canvas.paste(im, (col * w, hdr))
+        draw.rectangle([col * w, hdr, (col + 1) * w - 1, hdr + h - 1], outline=border_rgb, width=2)
+        draw.text((col * w + 6, 4), sub[:46], fill=(235, 240, 245))
+    canvas.save(out_path)
+
+
 def _save_grasp_contact_sheet(rows: list[tuple[str, np.ndarray, np.ndarray, np.ndarray, np.ndarray, tuple[int, int, int]]], path: Path, header: str):
     if not rows:
         return
@@ -231,6 +260,10 @@ def run_grasp_benchmark(
     output_dir: Path,
     label: str,
     cfg: GraspConfig = GraspConfig(),
+    *,
+    video_mode: str = "none",
+    video_seeds: set[int] | None = None,
+    save_keyframes: bool = True,
 ) -> dict:
     os.environ["RC_SAFETY_STOP"] = "enforce"
     os.environ["RC_ENABLE_WRIST_GRASP"] = "1"
@@ -248,8 +281,10 @@ def run_grasp_benchmark(
     failure_rows = []
     recorded_categories: set[str] = set()
     target_gif_categories = {"bolt_lying", "bolt_leaning", "washer_lying"}
+    explicit_video_seeds = set(video_seeds or ())
 
     for idx, seed in enumerate(seeds, start=1):
+        t_ep0 = time.perf_counter()
         obs0 = env.reset(seed=seed)
         instruction = env.episode.instruction
         kind = parse_target_kind(instruction)
@@ -262,7 +297,15 @@ def run_grasp_benchmark(
         gt_axis = init_part_rot[:, 0] / max(float(np.linalg.norm(init_part_rot[:, 0])), 1e-9) if kind == "bolt" else np.array([0.0, 0.0, 1.0])
         pose_category = _classify_bolt_pose(gt_axis) if kind == "bolt" else "washer_lying"
 
-        want_gif = pose_category in target_gif_categories and pose_category not in recorded_categories
+        want_gif = (
+            (seed in explicit_video_seeds)
+            or (video_mode == "all")
+            or (
+                video_mode == "representative"
+                and pose_category in target_gif_categories
+                and pose_category not in recorded_categories
+            )
+        )
         rec_frames: list[dict[str, np.ndarray]] | None = [] if want_gif else None
         if rec_frames is not None:
             rec_frames.append({k: v.copy() for k, v in obs0.images.items()})
@@ -378,20 +421,83 @@ def run_grasp_benchmark(
             missed = True
             outcome = "missed"
 
+        video_encode_ms = 0.0
+        gif_rel_path: str | None = None
         if want_gif and rec_frames:
+            t_vid0 = time.perf_counter()
             recorded_categories.add(pose_category)
             gif_path = output_dir / f"episode_{label}_s{seed}_{pose_category}_{outcome}.gif"
             _save_episode_gif(rec_frames, gif_path, f"s{seed} {pose_category} ({outcome})")
+            video_encode_ms = (time.perf_counter() - t_vid0) * 1000.0
+            gif_rel_path = gif_path.name
 
         cw = gres.frames_at_close.get("wrist", last_obs_imgs["wrist"])
         cs = gres.frames_at_close.get("left", last_obs_imgs["left"])
         lw = gres.frames_at_lift.get("wrist", last_obs_imgs["wrist"])
         ls = gres.frames_at_lift.get("left", last_obs_imgs["left"])
         title = f"s{seed} {pose_category} {outcome} dz={lift_dz_m*1000:.0f}mm F={max_tcp_force_n:.1f}N"
+        border_rgb = (46, 180, 95) if grasp_success else (220, 70, 70)
         if grasp_success:
-            success_rows.append((title, cw, cs, lw, ls, (46, 180, 95)))
+            success_rows.append((title, cw, cs, lw, ls, border_rgb))
         else:
-            failure_rows.append((title, cw, cs, lw, ls, (220, 70, 70)))
+            failure_rows.append((title, cw, cs, lw, ls, border_rgb))
+
+        keyframe_save_ms = 0.0
+        keyframe_rel_path: str | None = None
+        if save_keyframes:
+            t_kf0 = time.perf_counter()
+            kf_path = output_dir / "keyframes" / f"s{seed}_{pose_category}_{outcome}.png"
+            _save_keyframe_strip(title, cw, cs, lw, ls, border_rgb, kf_path)
+            keyframe_save_ms = (time.perf_counter() - t_kf0) * 1000.0
+            keyframe_rel_path = f"keyframes/{kf_path.name}"
+
+        failure_trace_rel_path: str | None = None
+        if not grasp_success:
+            fail_dir = output_dir / "failures"
+            fail_dir.mkdir(parents=True, exist_ok=True)
+            fail_path = fail_dir / f"s{seed}_{pose_category}_{outcome}_trace.json"
+            fail_payload = dict(
+                seed=seed,
+                instruction=instruction,
+                kind=kind,
+                pose_category=pose_category,
+                outcome=outcome,
+                pose_status=est.status,
+                pose_center_base_m=est.center_base_m.tolist() if est.center_base_m is not None else None,
+                pose_axis_base=est.axis_base.tolist() if est.axis_base is not None else None,
+                pose_grasp_point_base_m=est.grasp_point_base_m.tolist() if est.grasp_point_base_m is not None else None,
+                pose_center_std_m=est.center_std_m,
+                pose_axis_std_deg=est.axis_std_deg,
+                pose_visibility_iou=est.visibility_iou,
+                pose_diagnostics=est.diagnostics,
+                grasp_status=gres.status,
+                grasp_plan_status=gres.plan.status if gres.plan is not None else None,
+                grasp_plan_reason=gres.plan.reason if gres.plan is not None else None,
+                grasp_diagnostics=gres.diagnostics,
+                reached=dict(
+                    pregrasp=gres.reached_pregrasp,
+                    approach=gres.reached_approach,
+                    grasp=gres.reached_grasp,
+                    close=gres.reached_close,
+                    lift=gres.reached_lift,
+                    retreated=gres.retreated,
+                ),
+                eval_truth=dict(
+                    init_part_pos_base=init_part_pos_base.tolist(),
+                    final_part_pos_base=final_part_pos_base.tolist(),
+                    gt_axis=gt_axis.tolist(),
+                    lift_dz_mm=lift_dz_m * 1000.0,
+                    final_height_mm=final_height_above_table_m * 1000.0,
+                    horiz_disp_mm=horiz_disp_m * 1000.0,
+                    rot_disp_deg=rot_disp_deg,
+                ),
+                keyframe_path=keyframe_rel_path,
+                video_path=gif_rel_path,
+            )
+            fail_path.write_text(json.dumps(fail_payload, indent=2, default=str))
+            failure_trace_rel_path = f"failures/{fail_path.name}"
+
+        episode_wall_ms = (time.perf_counter() - t_ep0) * 1000.0
 
         records.append(
             dict(
@@ -424,6 +530,12 @@ def run_grasp_benchmark(
                 pose_latency_ms=pose_latency_ms,
                 grasp_latency_ms=grasp_latency_ms,
                 total_latency_ms=pose_latency_ms + grasp_latency_ms,
+                video_encode_ms=video_encode_ms,
+                keyframe_save_ms=keyframe_save_ms,
+                episode_wall_ms=episode_wall_ms,
+                keyframe_path=keyframe_rel_path,
+                video_path=gif_rel_path,
+                failure_trace_path=failure_trace_rel_path,
             )
         )
 
@@ -457,6 +569,13 @@ def run_grasp_benchmark(
         pose_latency_p50_ms=float(np.median([r["pose_latency_ms"] for r in records])),
         grasp_latency_p50_ms=float(np.median([r["grasp_latency_ms"] for r in records])),
         total_latency_p50_ms=float(np.median([r["total_latency_ms"] for r in records])),
+        episode_wall_ms_mean=float(np.mean([r["episode_wall_ms"] for r in records])),
+        episode_wall_ms_p50=float(np.median([r["episode_wall_ms"] for r in records])),
+        video_encode_ms_total=float(sum(r["video_encode_ms"] for r in records)),
+        keyframe_save_ms_total=float(sum(r["keyframe_save_ms"] for r in records)),
+        video_mode=video_mode,
+        video_seeds=sorted(explicit_video_seeds),
+        save_keyframes=save_keyframes,
         by_category={
             cat: dict(
                 n=sum(1 for r in records if r["pose_category"] == cat),
@@ -490,10 +609,37 @@ def run_grasp_benchmark(
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--seeds", required=True)
-    ap.add_argument("--weights", type=Path, required=True)
-    ap.add_argument("--output", type=Path, required=True)
-    ap.add_argument("--label", required=True)
+    ap = argparse.ArgumentParser(
+        description="Offline end-to-end wrist-camera grasp shard benchmark (bulk mode by default)."
+    )
+    ap.add_argument("--seeds", required=True, help="Seed range/list, e.g. 100-119 or 100,101,102")
+    ap.add_argument("--weights", type=Path, required=True, help="Local weights dir containing sam2.1-hiera-tiny and grounding-dino-tiny")
+    ap.add_argument("--output", type=Path, required=True, help="Output directory for JSON, keyframes, failure traces, charts, and optional videos")
+    ap.add_argument("--label", required=True, help="Run/shard label")
+    ap.add_argument(
+        "--video-mode",
+        choices=("none", "representative", "all"),
+        default="none",
+        help="Full-episode GIF encoding mode (default: none = bulk mode; representative = 1 per pose category; all = every seed)",
+    )
+    ap.add_argument(
+        "--video-seeds",
+        default="",
+        help="Optional explicit seed subset for full-episode GIF encoding even in bulk mode (e.g. 101,102,106)",
+    )
+    ap.add_argument(
+        "--no-keyframes",
+        action="store_true",
+        help="Disable per-episode 4-panel keyframe overlay PNGs (enabled by default)",
+    )
     args = ap.parse_args()
-    run_grasp_benchmark(parse_seeds(args.seeds), args.weights, args.output, args.label)
+    vid_seeds = set(parse_seeds(args.video_seeds)) if args.video_seeds.strip() else set()
+    run_grasp_benchmark(
+        parse_seeds(args.seeds),
+        args.weights,
+        args.output,
+        args.label,
+        video_mode=args.video_mode,
+        video_seeds=vid_seeds,
+        save_keyframes=not args.no_keyframes,
+    )
