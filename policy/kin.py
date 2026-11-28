@@ -10,13 +10,14 @@ import math
 import mujoco
 import numpy as np
 
-HOME_Q = np.array([-2.932028, -1.278959, -2.076159, -1.365526, 1.570474, 0.615173307])
+HOME_Q = np.array([-0.2055, -1.1091, 1.6007, -1.9708, -1.5708, 1.5708])
 DT = 0.05
 MAX_JOINT_DELTA = 0.05
 TABLE_Z = -0.187
 FLANGE_SPEED_CAP = 0.40  # m/s; the protective stop is at 0.6
-J1_RANGE = (HOME_Q[0] - math.radians(85.0), HOME_Q[0] + math.radians(85.0))  # stop is at +-90 deg
-J3_RANGE = (math.radians(-155.0), math.radians(-35.0))  # stop is at [-160, -30] deg
+MAX_DQ_CHANGE = 0.01  # rad/step: 0.2 rad/s velocity change at 20 Hz
+J1_RANGE = (-2 * math.pi, 2 * math.pi)
+J3_RANGE = (math.radians(-160.0), math.radians(160.0))
 WRIST_FOVY = 61.1
 SIDE_FOVY = 54.9
 IMG_W, IMG_H = 640, 360
@@ -80,11 +81,15 @@ class Arm:
         self._flange = self.model.site("flange_pt").id
         self._box = [self.model.body(b).id for b in _BOX_BODIES]
         self._jp, self._jr = np.zeros((3, 6)), np.zeros((3, 6))
+        self._last_dq = np.zeros(6)
 
     def _fk(self, q) -> None:
         self.data.qpos[:] = q
         mujoco.mj_kinematics(self.model, self.data)
         mujoco.mj_comPos(self.model, self.data)
+
+    def reset_motion(self) -> None:
+        self._last_dq[:] = 0.0
 
     def ee(self, q) -> tuple[np.ndarray, np.ndarray]:
         """Palm (`gripperframe`) position and 3x3 rotation in the base frame."""
@@ -99,7 +104,18 @@ class Arm:
     def box_ok(self, q) -> bool:
         self._fk(q)
         pts = self.data.xpos[self._box]
-        return bool((pts >= _BOX_LO).all() and (pts <= _BOX_HI).all())
+        if not bool((pts >= _BOX_LO).all() and (pts <= _BOX_HI).all()):
+            return False
+        palm = self.data.site_xpos[self._ee]
+        rot = self.data.site_xmat[self._ee].reshape(3, 3)
+        # Conservative points at the ends of the 140 mm fingers.  Keep both at
+        # least 15 mm above the measured table even though the simulator's body
+        # origin safety box would permit lower contact.
+        finger_centre = palm + rot[:, 2] * 0.137
+        fingertips = np.stack(
+            [finger_centre + rot[:, 1] * 0.07, finger_centre - rot[:, 1] * 0.07]
+        )
+        return bool((fingertips[:, 2] >= TABLE_Z + 0.015).all())
 
     def step_toward(self, q, pos, rot, max_lin: float, max_ang: float = 0.6) -> np.ndarray:
         """One 50 ms joint increment from joint target `q` toward palm pose (pos, rot).
@@ -124,12 +140,15 @@ class Arm:
         err = np.concatenate([dp, rv])
         dq = J.T @ np.linalg.solve(J @ J.T + 1e-4 * np.eye(6), err)
         dq *= min(1.0, MAX_JOINT_DELTA / max(np.abs(dq).max(), 1e-9))
+        dq = np.clip(dq, self._last_dq - MAX_DQ_CHANGE, self._last_dq + MAX_DQ_CHANGE)
         mujoco.mj_jacSite(self.model, self.data, self._jp, None, self._flange)
         speed = np.linalg.norm(self._jp @ dq) / DT
         dq *= min(1.0, FLANGE_SPEED_CAP / max(speed, 1e-9))
         qn = q + dq
         if not (J1_RANGE[0] <= qn[0] <= J1_RANGE[1] and J3_RANGE[0] <= qn[2] <= J3_RANGE[1] and self.box_ok(qn)):
+            self._last_dq *= 0.5
             return np.zeros(6)
+        self._last_dq = dq.copy()
         return dq
 
 

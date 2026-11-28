@@ -61,3 +61,22 @@ Never commit weights; `.gitignore` already excludes common checkpoint files.
   `policy.smolvla:ExamplePolicy`.
 
 The examples show the contract; they are not score baselines.
+
+## MT3-style scripted baseline
+
+`policy.baseline:BaselinePolicy` separates pick-and-place into demonstration
+retrieval, source alignment, an object-relative grasp interaction, target
+alignment and an object-relative release interaction. The safe IK controller
+remains responsible for moving between the retrieved bottleneck poses.
+
+The compact templates in `policy/demos.py` record their verified public
+simulator seed, score and source-relative/target-relative palm waypoints.
+Generate a reviewable candidate from a verified episode archive with:
+
+```sh
+python tools/extract_mt3_demo.py /path/to/episode.tar
+```
+
+Runtime policy inputs remain limited to judged RGB, goal images and
+proprioception. Ground-truth simulator state is used only by development tools
+to label failures.
