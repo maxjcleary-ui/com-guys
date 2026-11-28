@@ -83,6 +83,17 @@ cd <contestants>/runner && PYTHONPATH=. .venv/bin/python ../../com-guys/heldout/
 
 It uses the organisers' runner: one mean per task, hidden tasks weighted 1.5×. Run all three packs plus public after every policy change and keep the scores.
 
+Faster in-process run of a class policy with an MP4 (left + right view) per episode, no HTTP:
+
+```sh
+cd <contestants>/engine && MUJOCO_GL=egl PYTHONPATH=. .venv/bin/python ../../com-guys/heldout/scripts/eval_inprocess.py \
+    --repo <policy checkout> --policy policy.modular:ModularPolicy --weights <policy checkout>/policy/modular \
+    --packs ../../com-guys/heldout/packs/mock_a --tasks bolt_to_tray,mock_larger_bolt_m27_trap --profile eval --out out/eval
+```
+
+`scripts/perception_check.py` scores the modular policy's `perceive()` against ground truth without moving the arm, on sim
+frames or (with `--images`) on their FLUX restyles.
+
 ## Adding parts
 
 ```sh
