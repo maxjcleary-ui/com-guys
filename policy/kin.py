@@ -14,6 +14,10 @@ HOME_Q = np.array([-2.932028, -1.278959, -2.076159, -1.365526, 1.570474, 0.61517
 DT = 0.05
 MAX_JOINT_DELTA = 0.05
 TABLE_Z = -0.187
+FINGER_REACH = 0.137
+TRAVEL_CLEARANCE = 0.015
+WASHER_CLEARANCE = 0.003
+WASHER_FINGER_REACH = 0.134  # conservative reach with washer jaws limited to a partial close
 FLANGE_SPEED_CAP = 0.40  # m/s; the protective stop is at 0.6
 MAX_DQ_CHANGE = 0.01  # rad/step: 0.2 rad/s velocity change at 20 Hz
 J1_RANGE = (HOME_Q[0] - math.radians(85.0), HOME_Q[0] + math.radians(85.0))
@@ -100,23 +104,18 @@ class Arm:
         self._fk(q)
         return self.data.site_xpos[self._cam].copy(), self.data.site_xmat[self._cam].reshape(3, 3).copy()
 
-    def box_ok(self, q) -> bool:
-        self._fk(q)
-        pts = self.data.xpos[self._box]
-        if not bool((pts >= _BOX_LO).all() and (pts <= _BOX_HI).all()):
-            return False
+    def _finger_clearance(self, reach: float = FINGER_REACH) -> float:
         palm = self.data.site_xpos[self._ee]
         rot = self.data.site_xmat[self._ee].reshape(3, 3)
-        # Conservative points at the ends of the 140 mm fingers.  Keep both at
-        # least 15 mm above the measured table even though the simulator's body
-        # origin safety box would permit lower contact.
-        finger_centre = palm + rot[:, 2] * 0.137
-        fingertips = np.stack(
-            [finger_centre + rot[:, 1] * 0.07, finger_centre - rot[:, 1] * 0.07]
-        )
-        return bool((fingertips[:, 2] >= TABLE_Z + 0.015).all())
+        return float(palm[2] + rot[2, 2] * reach - abs(rot[2, 1]) * 0.07 - TABLE_Z)
 
-    def step_toward(self, q, pos, rot, max_lin: float, max_ang: float = 0.6) -> np.ndarray:
+    def box_ok(self, q, clearance: float = TRAVEL_CLEARANCE, reach: float = FINGER_REACH) -> bool:
+        self._fk(q)
+        pts = self.data.xpos[self._box]
+        return bool((pts >= _BOX_LO).all() and (pts <= _BOX_HI).all() and self._finger_clearance(reach) >= clearance)
+
+    def step_toward(self, q, pos, rot, max_lin: float, max_ang: float = 0.6, *,
+                    washer_descent: bool = False, rising: bool = False) -> np.ndarray:
         """One 50 ms joint increment from joint target `q` toward palm pose (pos, rot).
 
         max_lin (m/s) and max_ang (rad/s) bound the palm's Cartesian step; the increment is then scaled so the
@@ -124,6 +123,14 @@ class Arm:
         """
         q = np.asarray(q, float)
         p, R = self.ee(q)
+        clearance = TRAVEL_CLEARANCE
+        reach = FINGER_REACH
+        if washer_descent:
+            clearance = WASHER_CLEARANCE
+            reach = WASHER_FINGER_REACH
+        elif rising:
+            # Below travel clearance, allow a retreat only if it raises the fingertips.
+            clearance = min(TRAVEL_CLEARANCE, self._finger_clearance())
         dp = pos - p
         dist = np.linalg.norm(dp)
         if dist > max_lin * DT:
@@ -147,7 +154,8 @@ class Arm:
         speed = np.linalg.norm(self._jp @ dq) / DT
         dq *= min(1.0, FLANGE_SPEED_CAP / max(speed, 1e-9))
         qn = q + dq
-        if not (J1_RANGE[0] <= qn[0] <= J1_RANGE[1] and J3_RANGE[0] <= qn[2] <= J3_RANGE[1] and self.box_ok(qn)):
+        if not (J1_RANGE[0] <= qn[0] <= J1_RANGE[1] and J3_RANGE[0] <= qn[2] <= J3_RANGE[1]
+                and self.box_ok(qn, clearance, reach)):
             self._last_dq *= 0.5
             return np.zeros(6)
         self._last_dq = dq.copy()

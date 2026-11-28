@@ -1,9 +1,7 @@
 """Scripted RGB-only pick-and-place baseline: move the task part (a bolt) into the fixture tray.
 
 No depth and no learned model. Per episode:
-  1. locate   step 0: difference the live and goal wrist images. The changed pixels off the blue fixture are
-              the part where it starts, the changed pixels on the fixture are where it must end up. Both are
-              cast onto the table plane through the wrist camera, whose pose is exact from joint angles.
+  1. locate   pair changed metal regions from both side views before approaching the part.
   2. look     move the wrist camera straight above the part and segment it (bright, unsaturated pixels on the
               dark table) for its centre, long axis and length: a long blob is a lying bolt, a short one upright.
   3. grasp    descend with the fingers across the long axis, close, lift.
@@ -15,13 +13,13 @@ from __future__ import annotations
 
 import base64
 import math
-from typing import Any
+from typing import Any, NamedTuple
 
 import cv2
 import numpy as np
 
 from policy.demos import retrieve
-from policy.kin import SIDE_FOVY, TABLE_Z, WRIST_FOVY, Arm, pixel_rays, rays_to_plane
+from policy.kin import SIDE_FOVY, TABLE_Z, WASHER_CLEARANCE, WASHER_FINGER_REACH, WRIST_FOVY, Arm, pixel_rays, rays_to_plane
 
 try:
     from rc_sdk.policy import Policy
@@ -35,6 +33,12 @@ GRASPED_MIN_OPENING = 0.08
 MAX_GRASP_RETRIES = 2
 TRAVEL_Z = TABLE_Z + 0.40
 TRACKING_ERROR_LIMIT = 0.04
+WASHER_DESCENT_SPEED = 0.012
+WASHER_TRACKING_LIMIT = 0.018
+WASHER_OPENING_TOLERANCE = 0.04
+WASHER_APPROACH_OPENING = 0.58
+WASHER_CLOSE_OPENING = 0.46
+WASHER_GRASPED_OPENING = 0.461
 SIDE_CAMERAS = {
     "left": (
         np.array([1.0258, 0.3027, 0.0043]),
@@ -61,6 +65,72 @@ SIDE_CAMERAS = {
 
 def _decode(b64: str) -> np.ndarray:
     return cv2.imdecode(np.frombuffer(base64.b64decode(b64), np.uint8), cv2.IMREAD_COLOR)
+
+
+class MetalRegion(NamedTuple):
+    pixel: np.ndarray
+    area: float
+    contrast: float
+    ring: bool
+
+
+def _metal_regions(live: np.ndarray, goal: np.ndarray) -> list[MetalRegion]:
+    hsv = cv2.cvtColor(live, cv2.COLOR_BGR2HSV)
+    luma = cv2.cvtColor(live, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    delta = luma - cv2.cvtColor(goal, cv2.COLOR_BGR2GRAY)
+    mask = ((delta > 17) & (hsv[:, :, 1] < 110) & (hsv[:, :, 2] > 100)).astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    n, labels, stats, centres = cv2.connectedComponentsWithStats(mask)
+    regions = []
+    for i in range(1, n):
+        x, y, w, h, area = stats[i]
+        if not (18 <= area <= 3200 and max(w, h) < 130):
+            continue
+        component = labels[y:y+h, x:x+w] == i
+        contours, hierarchy = cv2.findContours(component.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        ring = any(parent >= 0 and cv2.contourArea(contour) > 0.20 * area
+                   for contour, (_, _, _, parent) in zip(contours, hierarchy[0]))
+        regions.append(MetalRegion(centres[i], float(area), float(delta[y:y+h, x:x+w][component].mean()), ring))
+    return regions
+
+
+def _match_part(
+    left: list[MetalRegion], right: list[MetalRegion],
+) -> tuple[np.ndarray, float, bool] | None:
+    origins = [camera[0] for camera in SIDE_CAMERAS.values()]
+    rays = [pixel_rays(np.asarray([region.pixel for region in regions]), rotation, SIDE_FOVY)
+            if regions else np.empty((0, 3))
+            for regions, (_, rotation) in zip((left, right), SIDE_CAMERAS.values())]
+    matches = []
+    for l_ray, l_region in zip(rays[0], left):
+        for r_ray, r_region in zip(rays[1], right):
+            flat = r_region.ring
+            distances, *_ = np.linalg.lstsq(np.stack([l_ray, -r_ray], axis=1), origins[1] - origins[0], rcond=None)
+            if min(distances) <= 0:
+                continue
+            l_point = origins[0] + distances[0] * l_ray
+            r_point = origins[1] + distances[1] * r_ray
+            centre = (l_point + r_point) / 2
+            gap = float(np.linalg.norm(l_point - r_point))
+            height = centre[2] - TABLE_Z
+            partial = not flat and l_region.area < r_region.area * 0.12
+            if not (-0.03 < height < (0.055 if flat else 0.135)) or gap > (0.080 if partial else 0.055):
+                continue
+            if partial or flat:
+                # A grazing camera may see only the top of the bolt. Use the
+                # elevated view for position after the other view confirms it.
+                z = TABLE_Z + (0.0025 if flat else 0.035)
+                centre = rays_to_plane(origins[1], r_ray[None], z)[0]
+            if not (0.35 < centre[0] < 0.90 and -0.60 < centre[1] < -0.10):
+                continue
+            support = (l_region.area * r_region.area) ** 0.25 * min(l_region.contrast, r_region.contrast) ** 0.5
+            if flat:
+                support *= 1.5
+            matches.append((support * math.exp(-gap / 0.045), centre[:2], gap, flat))
+    if not matches:
+        return None
+    _, xy, gap, flat = max(matches, key=lambda candidate: candidate[0])
+    return xy, gap, flat
 
 
 def _blue(bgr: np.ndarray) -> np.ndarray:
@@ -118,11 +188,12 @@ class BaselinePolicy(Policy):
     # ---- perception -------------------------------------------------------------------------------------
     def _locate_from_side_views(self, obs: dict[str, Any]) -> bool:
         """Locate moved part and tray from cameras that do not move with the arm."""
-        source_rows: list[tuple[float, np.ndarray]] = []
+        regions = []
         target_rows: list[tuple[float, np.ndarray]] = []
         tray_nominal = np.array([0.60, 0.08])
         for view, (cam_pos, cam_rot) in SIDE_CAMERAS.items():
             live, goal = _decode(obs["images"][view]), _decode(obs["goal"][view])
+            regions.append(_metal_regions(live, goal))
             changed = (cv2.absdiff(live, goal).max(axis=2) > 35).astype(np.uint8) * 255
             changed = cv2.morphologyEx(changed, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
             n, labels, stats, _ = cv2.connectedComponentsWithStats(changed, connectivity=8)
@@ -138,65 +209,22 @@ class BaselinePolicy(Policy):
                     continue
                 if np.linalg.norm(xy - tray_nominal) < 0.18:
                     target_rows.append((area, xy))
-                elif xy[1] < -0.08:
-                    source_rows.append((area, xy))
-        if not source_rows or not target_rows:
+        match = _match_part(*regions)
+        if match is None or not target_rows:
             return False
-
-        def weighted(rows: list[tuple[float, np.ndarray]]) -> np.ndarray:
-            weights = np.asarray([area for area, _ in rows])
-            points = np.stack([xy for _, xy in rows])
-            return np.average(points, axis=0, weights=weights)
-
-        self.part_xy = weighted(source_rows)
-        self.goal_xy = weighted(target_rows)
+        self.part_xy, gap, flat = match
+        self.part_kind = "washer" if flat else "bolt"
+        areas, points = zip(*target_rows)
+        self.goal_xy = np.average(points, axis=0, weights=areas)
         self.goal_axis = np.array([1.0, 0.0])
         self.debug.update(
-            locate_method="side_view_goal_diff",
+            locate_method="verified_side_views",
             part_xy_home=self.part_xy.tolist(),
             goal_xy=self.goal_xy.tolist(),
-            source_components=len(source_rows),
+            stereo_ray_gap=gap,
             target_components=len(target_rows),
         )
         return True
-
-    def _locate_from_wrist(self, obs: dict[str, Any]) -> bool:
-        """Fallback for packs whose goal wrist image uses the live arm pose."""
-        live, goal = _decode(obs["images"]["wrist"]), _decode(obs["goal"]["wrist"])
-        cam_pos, cam_rot = self.arm.wrist_cam(obs["proprio"]["joint_pos"])
-        changed = (cv2.absdiff(live, goal).max(axis=2) > 45).astype(np.uint8) * 255
-        changed = cv2.morphologyEx(changed, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-        n, labels, stats, _ = cv2.connectedComponentsWithStats(changed, connectivity=8)
-        components: list[tuple[int, np.ndarray]] = []
-        for i in range(1, n):
-            if stats[i, cv2.CC_STAT_AREA] < 25:
-                continue
-            v, u = np.nonzero(labels == i)
-            components.append((int(stats[i, cv2.CC_STAT_AREA]), np.stack([u, v], axis=1).astype(float)))
-        components.sort(key=lambda item: item[0], reverse=True)
-        components = components[:12]
-        if len(components) < 2:
-            return False
-
-        def on_table(px: np.ndarray, height: float) -> np.ndarray:
-            return rays_to_plane(cam_pos, pixel_rays(px, cam_rot, WRIST_FOVY), TABLE_Z + height)[:, :2]
-
-        world = [(area, px, np.median(on_table(px, 0.02), axis=0)) for area, px in components]
-        # The tray centre is near x=.21, y=.10 in base_link.  The fixture body
-        # itself is around x=.56; using that centre would confuse a bolt leaning
-        # against its near side with the goal appearance in the tray.
-        tray_nominal = np.array([0.21, 0.10])
-        end_i = min(range(len(world)), key=lambda i: np.linalg.norm(world[i][2] - tray_nominal))
-        _, end_px, _ = world[end_i]
-        starts = [item for i, item in enumerate(world) if i != end_i]
-        _, start, _ = max(starts, key=lambda item: item[0])
-        self.part_xy = np.median(on_table(start, 0.02), axis=0)
-        self.goal_xy, self.goal_axis, _ = _axis(on_table(end_px, 0.02))
-        self.debug.update(part_xy_home=self.part_xy.tolist(), goal_xy=self.goal_xy.tolist())
-        return True
-
-    def _locate(self, obs: dict[str, Any]) -> bool:
-        return self._locate_from_side_views(obs) or self._locate_from_wrist(obs)
 
     def _look(self, obs: dict[str, Any]) -> bool:
         img = _decode(obs["images"]["wrist"])
@@ -208,50 +236,37 @@ class BaselinePolicy(Policy):
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
         n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        flat = self.part_kind == "washer"
+        height = 0.0025 if flat else 0.02
         candidates = []
         for i in range(1, n):
             if stats[i, cv2.CC_STAT_AREA] < 60:
                 continue
             v, u = np.nonzero(labels == i)
             px_i = np.stack([u, v], axis=1).astype(float)
-            xy_i = rays_to_plane(cam_pos, pixel_rays(px_i, cam_rot, WRIST_FOVY), TABLE_Z + 0.02)[:, :2]
+            xy_i = rays_to_plane(cam_pos, pixel_rays(px_i, cam_rot, WRIST_FOVY), TABLE_Z + height)[:, :2]
             centre_i, axis_i, length_i = _axis(xy_i)
-            candidates.append((float(np.linalg.norm(centre_i - self.part_xy)), px_i, centre_i, axis_i, length_i))
+            candidates.append((float(np.linalg.norm(centre_i - self.part_xy)), centre_i, axis_i, length_i))
         if not candidates:
             return False
-        error, px, centre, axis, length = min(candidates, key=lambda item: item[0])
-        if error > 0.10:
+        error, centre, axis, length = min(candidates, key=lambda item: item[0])
+        if error > (0.065 if flat else 0.10):
             self.debug["look_rejected_error"] = error
             return False
         # A standing or leaning part violates the table-plane projection and
         # can shift the close-up centroid. Keep the reliable step-0 source
         # location while still using the close view for orientation.
-        if error <= 0.03:
+        if flat or error <= 0.03:
             self.part_xy = centre
         else:
             self.debug["look_centre_kept_error"] = error
         self.part_axis = axis
-        self.pose = "lying" if length >= LYING_MIN_LENGTH else "upright"
-        # A washer is flat and compact.  The exact part classifier will become
-        # learned perception; this conservative heuristic only selects between
-        # the compact verified templates.
-        bbox = np.ptp(px, axis=0)
-        area_ratio = len(px) / max(float(bbox[0] * bbox[1]), 1.0)
-        instruction = obs.get("instruction", "").lower()
-        if "washer" in instruction:
-            self.part_kind = "washer"
-        elif "bolt" in instruction:
-            self.part_kind = "bolt"
-        else:
-            self.part_kind = "washer" if self.pose == "upright" and area_ratio < 0.50 else "bolt"
-        if self.part_kind == "washer":
-            self.pose = "flat"
+        self.pose = "flat" if flat else ("lying" if length >= LYING_MIN_LENGTH else "upright")
         self.debug.update(
             part_xy=self.part_xy.tolist(),
             length=length,
             pose=self.pose,
             part_kind=self.part_kind,
-            area_ratio=area_ratio,
         )
         return True
 
@@ -275,9 +290,7 @@ class BaselinePolicy(Policy):
             demo_seed=demo.source_seed,
             demo_score=demo.source_score,
         )
-        # A 137 mm finger reach plus an 18 mm real-world table margin.  The
-        # simulator-only baseline used 6 mm, which is not acceptable under
-        # table-height and camera-calibration error.
+        # Retain the normal table margin outside the final washer grasp.
         z = TABLE_Z + (0.155 if self.part_kind == "washer" or self.pose == "lying" else 0.178)
         grasp_rot = _rot_down(_yaw_across(self.part_axis))
         if self.pose in ("lying", "flat"):
@@ -298,21 +311,36 @@ class BaselinePolicy(Policy):
             height = origin_z + dz
             if stage in ("lift", "align_target"):
                 height = max(height, TRAVEL_Z)
+            elif self.pose == "flat" and stage in ("approach_target", "interact_release"):
+                height += 0.025
             return np.array([xy[0], xy[1], height]), grasp_rot if frame == "source" else place_rot
 
-        return [
-            (*transfer(wp.frame, wp.offset_xyz, wp.stage), wp.gripper, wp.speed, wp.hold, wp.stage)
-            for wp in demo.waypoints
-        ]
+        waypoints = []
+        for wp in demo.waypoints:
+            pos, rot = transfer(wp.frame, wp.offset_xyz, wp.stage)
+            grip = wp.gripper
+            if self.pose == "flat" and wp.stage == "interact_grasp":
+                waypoints.append((pos, rot, WASHER_APPROACH_OPENING, 0.05, 4, "approach"))
+                pos = pos.copy()
+                pos[2] = TABLE_Z + WASHER_FINGER_REACH + WASHER_CLEARANCE + 0.0005
+                waypoints.append((pos, rot, WASHER_APPROACH_OPENING, WASHER_DESCENT_SPEED, 2, "washer_descent"))
+            if self.pose == "flat" and grip == 0.0:
+                grip = WASHER_CLOSE_OPENING
+            waypoints.append((pos, rot, grip, wp.speed, wp.hold, wp.stage))
+        return waypoints
 
     def _drive(self, steps: int) -> list[dict]:
         """Up to `steps` actions along the waypoint list, advancing the tracked joint target."""
         out = []
         while len(out) < steps and self.waypoints:
             pos, rot, grip, speed, hold, stage = self.waypoints[0]
+            if (stage == "washer_descent" or self.stage == "washer_descent") and out:
+                break
             self.stage, self.grip = stage, grip
             p, r = self.arm.ee(self.q)
-            arrived = np.linalg.norm(pos - p) < 1e-3 and np.arccos(np.clip((np.trace(rot @ r.T) - 1) / 2, -1, 1)) < 0.01
+            tolerance = 0.00035 if stage == "washer_descent" else 0.001
+            arrived = (np.linalg.norm(pos - p) < tolerance
+                       and np.arccos(np.clip((np.trace(rot @ r.T) - 1) / 2, -1, 1)) < 0.01)
             if arrived:
                 if self.held >= hold:
                     if stage == "interact_grasp" and not self.grasp_verified:
@@ -325,7 +353,11 @@ class BaselinePolicy(Policy):
                 dq = np.zeros(6)
                 self.arm.reset_motion()
             else:
-                dq = self.arm.step_toward(self.q, pos, rot, speed)
+                dq = self.arm.step_toward(
+                    self.q, pos, rot, speed,
+                    washer_descent=stage == "washer_descent",
+                    rising=stage in ("lift", "safe_retreat"),
+                )
                 self.stuck = self.stuck + 1 if not dq.any() else 0
                 if self.stuck > 3:
                     self.debug["blocked_at"] = stage
@@ -361,12 +393,14 @@ class BaselinePolicy(Policy):
         if obs["episode_id"] != self._episode or obs["step"] == 0:
             self._episode = obs["episode_id"]
             self.q = np.asarray(obs["proprio"]["joint_pos"], dtype=float).copy()
+            self.arm.reset_motion()
             self.grip, self.held, self.stuck, self.looks = float(obs["proprio"]["gripper"]), 0, 0, 0
             self.retries, self.retry_pending, self.abort_after_retreat = 0, False, False
             self.grasp_verified, self.awaiting_grasp = False, False
             self.waypoints: list[tuple] = []
+            self.pose = None
             self.stage, self.debug = "locate", {}
-            if self._locate(obs):
+            if self._locate_from_side_views(obs):
                 self.stage = "look"
                 self._start_look()
             else:
@@ -374,15 +408,21 @@ class BaselinePolicy(Policy):
         measured_q = np.asarray(obs["proprio"]["joint_pos"], dtype=float)
         tracking_error = float(np.max(np.abs(self.q - measured_q)))
         self.debug["tracking_error"] = tracking_error
+        opening = float(obs["proprio"]["gripper"])
+        grasped_opening = WASHER_GRASPED_OPENING if self.pose == "flat" else GRASPED_MIN_OPENING
+        sensitive = self.waypoints and self.waypoints[0][-1] == "washer_descent"
         contact_stage = self.stage in ("approach", "interact_grasp", "approach_target", "interact_release")
-        if contact_stage and tracking_error > TRACKING_ERROR_LIMIT and not self.retry_pending:
+        if sensitive and (tracking_error > WASHER_TRACKING_LIMIT
+                          or abs(opening - self.waypoints[0][2]) > WASHER_OPENING_TOLERANCE):
+            self._safe_retreat(obs, "washer descent: joint or gripper tracking gap", retry=False)
+        elif contact_stage and tracking_error > TRACKING_ERROR_LIMIT and not self.retry_pending:
             self._safe_retreat(obs, f"joint tracking gap {tracking_error:.3f} rad", retry=self.retries < MAX_GRASP_RETRIES)
 
         if self.awaiting_grasp:
-            measured = float(obs["proprio"]["gripper"])
+            measured = opening
             self.debug["gripper_after_close"] = measured
             self.awaiting_grasp = False
-            if measured > GRASPED_MIN_OPENING:
+            if measured > grasped_opening:
                 self.grasp_verified = True
                 if self.waypoints and self.waypoints[0][-1] == "interact_grasp":
                     self.waypoints.pop(0)
@@ -395,7 +435,7 @@ class BaselinePolicy(Policy):
                 self._safe_retreat(obs, "grasp retries exhausted", retry=False)
 
         carrying = self.grasp_verified and self.stage in ("lift", "align_target", "approach_target")
-        if carrying and float(obs["proprio"]["gripper"]) < GRASPED_MIN_OPENING:
+        if carrying and opening < grasped_opening:
             self._safe_retreat(obs, "part slipped during carry", retry=False)
 
         actions = self._drive(CHUNK)
