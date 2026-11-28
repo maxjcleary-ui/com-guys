@@ -11,11 +11,20 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "rc_sdk"))
 from policy.modular import ModularPolicy, overhead
+from policy.modular.fixture_skill import nut_request
 from policy.modular.motion import FLANGE_SPEED, HOME_Q, Motion
 from policy.modular.vision import Part, Scene
 
 
 class ModularTests(unittest.TestCase):
+    def test_nut_request_requires_a_matching_pocket_destination(self):
+        self.assertEqual(nut_request("seat the nut in its matching hex pocket"), 0)
+        self.assertEqual(nut_request("seat the m24 nut in its hex pocket"), 24)
+        self.assertEqual(nut_request("seat the m36 nut in its hexagonal pocket"), 36)
+        self.assertIsNone(nut_request("seat the m20 nut in its hex pocket"))
+        self.assertIsNone(nut_request("put the nut in the tray"))
+        self.assertIsNone(nut_request("put the nut near the hex pocket"))
+
     def test_waypoint_limits_and_inverse_kinematics(self):
         motion = Motion()
         start, orientation = motion.palm(HOME_Q)

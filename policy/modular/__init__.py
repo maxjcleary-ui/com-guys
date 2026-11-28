@@ -7,6 +7,7 @@ import re
 import numpy as np
 from rc_sdk.policy import Policy
 
+from .fixture_skill import NUTS, nut_request, nut_target
 from .motion import HOME_Q, Motion, delta
 from .vision import perceive, refine_washer
 
@@ -41,6 +42,7 @@ class ModularPolicy(Policy):
         self.limit = 12
         self.gripper = 1.
         self.scene = None
+        self.kind = None
         self.waypoints = {}
         self.attempts = 0
 
@@ -85,6 +87,7 @@ class ModularPolicy(Policy):
         if self.scene is None:
             return False
         part = self.scene.part
+        self.kind = part.kind
         _, home_rotation = self.motion.palm(self.commanded)
         place_axis = self.scene.tray_axis if part.kind == "bolt" else np.cross(UP, self.scene.tray_axis)
         pick_axis = part.axis if part.kind == "bolt" else place_axis
@@ -106,14 +109,43 @@ class ModularPolicy(Policy):
         }
         return True
 
+    def _configure_nut(self, observation, size):
+        target = nut_target(observation["images"], observation["goal"], size)
+        if target is None:
+            return False
+        center, yaw, pocket, pocket_yaw, size = target
+        _, home_rotation = self.motion.palm(self.commanded)
+        pick_axis = np.array([np.cos(yaw + np.pi / 2), np.sin(yaw + np.pi / 2), 0.])
+        orientation = overhead(pick_axis, home_rotation[:, 0])
+        turn = (pocket_yaw - yaw + np.pi / 6) % (np.pi / 3) - np.pi / 6
+        place_axis = np.array([np.cos(turn), np.sin(turn), 0.])
+        place_axis = orientation[:, 0] * place_axis[0] + np.cross(UP, orientation[:, 0]) * place_axis[1]
+        place_orientation = overhead(place_axis, orientation[:, 0])
+        grasp = center + .125 * UP
+        lift = grasp + .15 * UP
+        transport = pocket + .265 * UP
+        drop = pocket + (.129 + NUTS[size][1] / 2) * UP
+        self.kind = "nut"
+        self.waypoints = {
+            "approach": (lift, orientation),
+            "top_grasp": (grasp, orientation),
+            "lift": (lift, orientation),
+            "transport": (transport, place_orientation),
+            "place_tray": (drop, place_orientation),
+            "retreat": (transport, place_orientation),
+        }
+        return True
+
     def _advance(self, observation):
         if self.stage == "approach":
-            if not self._configure(observation):
+            size = nut_request(observation["instruction"].casefold())
+            configured = self._configure(observation) if size is None else self._configure_nut(observation, size)
+            if not configured:
                 self.stage = "hold"
                 return
             self._waypoint("approach", "top_grasp", near=False, settle=6)
         elif self.stage == "top_grasp":
-            if self.scene.part.kind == "washer":
+            if self.kind == "washer":
                 point, orientation = self.waypoints["top_grasp"]
                 refined = refine_washer(observation["images"]["wrist"], observation["proprio"], point)
                 if refined is not None:
@@ -127,7 +159,7 @@ class ModularPolicy(Policy):
         elif self.stage == "grasp_check":
             if observation["proprio"]["gripper"] < .11:
                 self.gripper = 1.
-                retry = self.scene.part.kind == "washer" and self.attempts < 2
+                retry = self.kind == "washer" and self.attempts < 2
                 self._waypoint("lift", "top_grasp" if retry else "hold", near=True, settle=8)
             else:
                 self._waypoint("lift", "lift_check", near=True, settle=8)

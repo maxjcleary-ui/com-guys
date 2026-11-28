@@ -80,13 +80,17 @@ def run_seed(env, policy, seed, steps):
         raw = result.obs
     stop = result.limits.get("protective_stop") if result else None
     completed = result is not None and result.success
+    evaluation = env.evaluate()
     return {
+        "task": env.task.task_id,
         "seed": seed,
         "part": env.task.parts[0].part.shape,
         "completed": completed,
         "Q": result.quality if completed else None,
         "quality_limit": result.quality_limit if completed else None,
         "score": result.score if result else 0.0,
+        "goals_met": [state.goal.part for state in evaluation.goals if state.met],
+        "decoys_clear": evaluation.decoys_clear,
         "end_reason": (
             "protective_stop" if stop else "success" if completed
             else "act_budget_exceeded" if act_time >= ACT_BUDGET else "step_limit"
@@ -105,6 +109,9 @@ def main():
     parser.add_argument("--pack", type=Path, required=True, help="unzipped Reality Check pack")
     parser.add_argument("--weights", type=Path, help="model snapshot; defaults to local modular assets for development")
     parser.add_argument("--seeds", type=int, nargs="+", default=list(range(8)))
+    parser.add_argument("--task", default=TASK)
+    parser.add_argument("--task-file", type=Path, action="append", default=[],
+                        help="also evaluate a local tabletop task JSON (repeatable)")
     parser.add_argument("--steps", type=int, choices=range(1, 1201), default=1200, metavar="1..1200")
     args = parser.parse_args()
     engine = args.pack / "engine"
@@ -115,17 +122,19 @@ def main():
     os.environ.setdefault("MUJOCO_GL", "egl")
     os.environ.setdefault("RC_RENDER_OFFSAMPLES", "0")
     os.environ["RC_WEIGHTS_DIR"] = str((args.weights or root / "policy" / "modular").resolve())
-    from rc_engine.tasks.tabletop import TabletopEnv
+    from rc_engine.tasks.tabletop import TabletopEnv, load_task_file
     from policy.modular import ModularPolicy
 
-    env = TabletopEnv(TASK)
     policy = ModularPolicy()
-    try:
-        policy.load()
-        for seed in args.seeds:
-            print(json.dumps(run_seed(env, policy, seed, args.steps)), flush=True)
-    finally:
-        env.close()
+    policy.load()
+    tasks = [args.task, *(load_task_file(path, default_visibility="hidden") for path in args.task_file)]
+    for task in tasks:
+        env = TabletopEnv(task)
+        try:
+            for seed in args.seeds:
+                print(json.dumps(run_seed(env, policy, seed, args.steps)), flush=True)
+        finally:
+            env.close()
 
 
 if __name__ == "__main__":

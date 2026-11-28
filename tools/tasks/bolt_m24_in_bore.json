@@ -1,0 +1,12 @@
+{
+  "task_id": "bolt_m24_in_bore",
+  "wire_id": "3",
+  "instruction": "Insert the M24 bolt into its matching bore.",
+  "parts": [
+    {"id": "target", "part": "bolt_m24x70", "spawn": {"xy": [0.68, -0.22], "jitter": [0.02, 0.01], "yaw_jitter_deg": 35}},
+    {"id": "decoy", "part": "bolt_m16x50", "spawn": {"xy": [0.66, -0.40], "jitter": [0.02, 0.01]}}
+  ],
+  "goals": [{"part": "target", "seat": "bore_m24"}],
+  "decoys": [{"part": "decoy", "not_in": ["bore_m16", "bore_m24", "bore_m30"]}],
+  "spawn_swap": true
+}

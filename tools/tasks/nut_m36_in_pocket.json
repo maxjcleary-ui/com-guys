@@ -1,0 +1,10 @@
+{
+  "task_id": "nut_m36_in_pocket",
+  "wire_id": "2",
+  "instruction": "Seat the M36 nut in its matching hex pocket.",
+  "parts": [
+    {"id": "nut", "part": "nut_m36", "spawn": {"xy": [0.80, -0.24], "jitter": [0.03, 0.03], "yaw_jitter_deg": 35}}
+  ],
+  "clutter": [{"part": "washer_m16"}, {"part": "washer_m20"}],
+  "goals": [{"part": "nut", "seat": "hex_m36"}]
+}
