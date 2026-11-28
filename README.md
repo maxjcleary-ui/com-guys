@@ -55,3 +55,38 @@ Never commit weights; `.gitignore` already excludes common checkpoint files.
   `policy.smolvla:ExamplePolicy`.
 
 The examples show the contract; they are not score baselines.
+
+## Parallel track: modular policy
+
+`policy.modular:ModularPolicy` is an offline, camera-and-proprioception baseline
+for one bolt or washer going into the tray. It fits the fixture silhouette
+in the side goal images, segments the moved part from current-versus-goal
+views, and uses the wrist camera to refine flat-washer grasps. It plans
+joint-target increments against a kinematic UR12e model and uses short
+chunks near contact. Seating in bores and hex pockets is not implemented.
+The kinematic model uses the public pack's UR12e joint frames, spacer,
+gripper frame, and wrist-1 capsule geometry; it has no meshes or dynamics.
+
+```sh
+python3 scripts/selftest.py --manifest manifest.modular.json --weights policy/modular
+python3 -m unittest discover -s tools -p test_modular.py
+python3 tools/eval_modular.py --pack /path/to/reality-check-practice --seeds 0 1 2 3 4 5 6 7
+```
+
+The local evaluator needs Python 3.12, MuJoCo 4.0.1, NumPy, SciPy, Pillow,
+OpenCV and PyOpenGL for EGL rendering. Timing is **in-process**; it excludes
+HTTP and image encoding. The evaluator stops at the dashboard's 60-second
+policy budget or 1,200 control steps. For a transport-inclusive check use
+the pack's `practice run --judged --scenario-seconds 60` with the selected
+manifest and actual model snapshot.
+
+For a **modular submission**, commit a copy of `manifest.modular.json` as
+`manifest.json` on a dedicated submission ref. The dashboard reads only the
+root manifest. This track has no learned weights; the code holds the static
+geometry and the loader requires a nonempty model snapshot. The dashboard
+still requires a team-owned public, ungated Hugging Face model repository;
+use a small nonempty snapshot documenting the geometric policy, and verify
+it in practice before using the team's hourly submission attempt. Submit
+the GitHub URL, the exact commit with the selected manifest, and the
+Hugging Face model URL and revision under **Policy runs**. Only a scored run
+appears on the leaderboard.

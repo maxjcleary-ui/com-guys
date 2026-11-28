@@ -1,0 +1,71 @@
+"""Unit checks for the offline modular track."""
+
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "rc_sdk"))
+from policy.modular import ModularPolicy, overhead
+from policy.modular.motion import FLANGE_SPEED, HOME_Q, Motion
+from policy.modular.vision import Part, Scene
+
+
+class ModularTests(unittest.TestCase):
+    def test_waypoint_limits_and_inverse_kinematics(self):
+        motion = Motion()
+        start, orientation = motion.palm(HOME_Q)
+        goal = start + [.08, -.14, -.21]
+        target = motion.solve(HOME_Q, goal, overhead([1., 0., 0.], orientation[:, 0]))
+        self.assertIsNotNone(target)
+        np.testing.assert_allclose(motion.palm(target)[0], goal, atol=.0003)
+        actions = motion.line(HOME_Q, target, 1.)
+        self.assertIsNotNone(actions)
+        q = HOME_Q.copy()
+        for action in actions:
+            change = np.array(action["values"])
+            q += change
+            self.assertTrue(motion.clear(q))
+            self.assertLessEqual(motion.speeds(q, change)[0], FLANGE_SPEED)
+            self.assertLessEqual(np.max(np.abs(change)), .05)
+        np.testing.assert_allclose(q, target)
+        unsafe = target.copy()
+        unsafe[2] = 0.
+        self.assertIsNone(motion.line(target, unsafe, 1.))
+
+    def test_duplicate_step_does_not_apply_delta_twice(self):
+        policy = ModularPolicy()
+        scene = Scene(Part("bolt", np.array([.62, -.33, -.167]), np.array([1., 0., 0.])),
+                      np.array([.61, .06, -.183]), np.array([1., 0., 0.]))
+        with patch.dict(os.environ, {"RC_WEIGHTS_DIR": str(ROOT / "policy" / "modular")}):
+            policy.load()
+        obs = {"episode_id": "test", "step": 0, "instruction": "Put the bolt in the tray.",
+               "images": {}, "goal": {}}
+        with patch("policy.modular.perceive", return_value=scene) as perceive:
+            action = policy.act(obs)
+            self.assertEqual(action, policy.act(obs))
+            policy.act({**obs, "step": len(action["actions"])})
+            after_next = policy.commanded.copy()
+            self.assertEqual(action, policy.act(obs))
+            perceive.assert_called_once()
+        self.assertGreater(np.max(np.abs(policy.commanded - HOME_Q)), .01)
+        np.testing.assert_allclose(policy.commanded, after_next)
+
+    def test_rejects_tray_as_reference_not_destination(self):
+        policy = ModularPolicy()
+        with patch.dict(os.environ, {"RC_WEIGHTS_DIR": str(ROOT / "policy" / "modular")}):
+            policy.load()
+        obs = {"episode_id": "test", "step": 0,
+               "instruction": "Insert the bolt nearer the tray into the hole, then seat the nut in its pocket."}
+        with patch("policy.modular.perceive") as perceive:
+            action = policy.act(obs)
+            perceive.assert_not_called()
+        self.assertTrue(all(a["values"] == [0.] * 6 for a in action["actions"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

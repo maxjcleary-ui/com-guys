@@ -227,8 +227,9 @@ def make_server(policy_class):
     return PolicyServer(0, policy_class())
 
 
-def check_manifest() -> dict:
-    manifest_path = os.path.join(ROOT, "manifest.json")
+def check_manifest(manifest_path=None) -> dict:
+    if manifest_path is None:
+        manifest_path = os.path.join(ROOT, "manifest.json")
     try:
         with open(manifest_path, encoding="utf-8") as source:
             manifest = json.load(source)
@@ -531,6 +532,7 @@ def run(argv=None):
     """Every check in order; returns the reason load()/act() did not run, or None when they did."""
     import argparse
     parser = argparse.ArgumentParser(description="Self-test for your policy repository.")
+    parser.add_argument("--manifest", metavar="FILE", help="check an alternative manifest without changing manifest.json")
     parser.add_argument("--weights", metavar="DIR", default=None,
                         help="run load() on this model snapshot (as mounted at /weights) and then act()")
     args = parser.parse_args(argv)
@@ -538,7 +540,7 @@ def run(argv=None):
         raise SystemExit(f"FAIL --weights {args.weights}: not a directory (point it at your downloaded model "
                          "snapshot, or create the example one with python3 scripts/make_example_weights.py DIR)")
     section(1, "manifest.json")
-    manifest = check_manifest()
+    manifest = check_manifest(args.manifest)
     section(2, f"your entry point ({manifest['entry_point']})")
     skipped = check_entry_point(manifest["entry_point"], args.weights)
     if skipped:
