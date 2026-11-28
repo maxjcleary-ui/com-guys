@@ -174,14 +174,15 @@ def cylinder(center, axis, radius, length):
     return np.concatenate([center + radius * radial + side * .5 * length * axis for side in (-1, 1)])
 
 
-def localize_part(cameras, current, goals, kind):
+def localize_part(cameras, current, goals, kind, bolt_geometry=(.030, .100, .0187, .046)):
     templates = [changed_part(cam, a, b) for cam, a, b in zip(cameras, current, goals)]
     if templates[1] is None:
         return None
     active = [t for t in templates if t is not None and t.area > templates[1].area * .19]
     x, y, width, height = cv2.boundingRect(templates[1].mask)
     pixel = templates[1].offset + [x + width / 2, y + height / 2]
-    z = TABLE_Z + (.0025 if kind == "washer" else .020)
+    diameter, length, head_height, flats = bolt_geometry
+    z = TABLE_Z + (.0025 if kind == "washer" else .020 * flats / .046)
     origin = cameras[1].unproject(pixel, z)
     scale = np.array([.02, .02, .7])
 
@@ -194,8 +195,8 @@ def localize_part(cameras, current, goals, kind):
             radial = .03 * np.column_stack((np.cos(ANGLES), np.sin(ANGLES), np.zeros(len(ANGLES))))
             points = [np.concatenate([center + radial + [0., 0., side * .0025] for side in (-1, 1)])]
         else:
-            points = [cylinder(center - .00935 * axis, axis, .015, .100),
-                      cylinder(center + .05 * axis, axis, .0255, .0187)]
+            points = [cylinder(center - .5 * head_height * axis, axis, .5 * diameter, length),
+                      cylinder(center + .5 * length * axis, axis, .0255 * flats / .046, head_height)]
         scores = [t.score(points) for t in active]
         penalty = 1. - scores[-1] if len(active) == 1 else 1. - (.4 * scores[0] + .6 * scores[1])
         return (scores, center, axis) if details else penalty
@@ -255,7 +256,11 @@ def wrist_patch(image, proprio, center, height):
 
 
 def refine_washer(image, proprio, center):
-    patch = wrist_patch(image, proprio, center, TABLE_Z + .005)
+    return refine_round_part(image, proprio, center, TABLE_Z + .005, 19, 27, 13)
+
+
+def refine_round_part(image, proprio, center, height, inner_radius, outer_radius, bore_radius):
+    patch = wrist_patch(image, proprio, center, height)
     if patch is None:
         return None
     gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
@@ -263,8 +268,8 @@ def refine_washer(image, proprio, center):
     # A bright annulus with a dark bore is more distinctive than a bright connected component.
     u, v = np.meshgrid(np.arange(-32, 33), np.arange(-32, 33))
     radius = np.hypot(u, v)
-    annulus = (radius >= 19) & (radius <= 27)
-    bore = radius <= 13
+    annulus = (radius >= inner_radius) & (radius <= outer_radius)
+    bore = radius <= bore_radius
     kernel = annulus.astype(np.float32) / annulus.sum() - bore.astype(np.float32) / bore.sum()
     score = cv2.filter2D(gray.astype(np.float32), -1, kernel)
     roi = score[28:93, 28:93]

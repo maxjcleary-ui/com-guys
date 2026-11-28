@@ -9,8 +9,10 @@ from rc_sdk.policy import Policy
 
 from .bolt_skill import BOLTS, bolt_target, bore_request, refine_bore
 from .fixture_skill import NUTS, nut_request, nut_target
-from .motion import HOME_Q, Motion, delta
-from .vision import perceive, refine_washer, unit
+from .grounding import LEAVE, SEAT, tray_requests
+from .motion import HOME_Q, TABLE_Z, Motion, delta
+from .tray_skill import tray_target
+from .vision import perceive, refine_round_part, refine_washer, unit
 
 ZERO = np.zeros(6)
 UP = np.array([0., 0., 1.])
@@ -48,6 +50,8 @@ class ModularPolicy(Policy):
         self.attempts = 0
         self.bolt_observed = None
         self.bore_plan = None
+        self.tray_pending = None
+        self.tray_nut_size = None
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -89,19 +93,24 @@ class ModularPolicy(Policy):
         self.scene = perceive(observation["images"], observation["goal"], parts.pop())
         if self.scene is None:
             return False
+        return self._plan_tray()
+
+    def _plan_tray(self):
         part = self.scene.part
         self.kind = part.kind
         _, home_rotation = self.motion.palm(self.commanded)
         place_axis = self.scene.tray_axis if part.kind == "bolt" else np.cross(UP, self.scene.tray_axis)
-        pick_axis = part.axis if part.kind == "bolt" else place_axis
+        pick_axis = part.axis if part.kind in ("bolt", "nut") else place_axis
         orientation = overhead(pick_axis, home_rotation[:, 0])
         place_orientation = overhead(place_axis, orientation[:, 0])
-        grasp = part.center + (0.125 if part.kind == "bolt" else 0.1325) * UP
+        grasp = part.center + (0.1325 if part.kind == "washer" else 0.125) * UP
         if part.kind == "bolt":
             grasp -= .012 * part.axis
         lift = grasp + .15 * UP
         tray_high = self.scene.tray + .285 * UP
         drop = self.scene.tray + (.173 if part.kind == "bolt" else .145) * UP
+        if self.tray_nut_size is not None:
+            drop = self.scene.tray + (.129 + NUTS[self.tray_nut_size][1] / 2) * UP
         self.waypoints = {
             "approach": (lift, orientation),
             "top_grasp": (grasp, orientation),
@@ -112,8 +121,13 @@ class ModularPolicy(Policy):
         }
         return True
 
+    def _next_skill(self):
+        if self.bolt_observed is not None:
+            return "bore_start"
+        return "tray_start" if self.tray_pending else "hold"
+
     def _configure_nut(self, observation, size):
-        target = nut_target(observation["images"], observation["goal"], size)
+        target = nut_target(observation.get("images", {}), observation.get("goal", {}), size)
         if target is None:
             return False
         center, yaw, pocket, pocket_yaw, size = target
@@ -212,32 +226,63 @@ class ModularPolicy(Policy):
         self._queue(moves, 8, "place_tray", limit=3)
 
     def _advance(self, observation):
-        finish = "bore_start" if self.bolt_observed is not None else "hold"
+        finish = self._next_skill()
         if self.stage == "approach":
             instruction = observation["instruction"].casefold()
             size = nut_request(instruction)
             request = bore_request(instruction)
             if request is not None:
-                self.bolt_observed = bolt_target(observation["images"], observation["goal"], request)
-            configured = self._configure(observation) if size is None else self._configure_nut(observation, size)
-            if not configured:
-                self.stage = "bore_start" if self.bolt_observed is not None else "hold"
+                self.bolt_observed = bolt_target(observation.get("images", {}), observation.get("goal", {}), request)
+            requests = tray_requests(instruction)
+            if size is not None:
+                configured = self._configure_nut(observation, size)
+            elif (len(requests) == 1 and requests[0] in (("bolt", None, None), ("washer", None, None))
+                  and not LEAVE.search(instruction)):
+                configured = self._configure(observation)
             else:
+                configured = False
+            if not configured or size is not None:
+                self.tray_pending = requests
+            if not configured and request is None and size is None and not self.tray_pending:
+                if not SEAT.search(instruction) and not LEAVE.search(instruction):
+                    self.tray_pending = [(None, None, None)]
+            if not configured:
+                self.stage = self._next_skill()
+            else:
+                self._waypoint("approach", "top_grasp", near=False, settle=6)
+        elif self.stage == "tray_start":
+            target = tray_target(observation["images"], observation["goal"], self.tray_pending)
+            if target is None:
+                self.tray_pending = None
+                self.stage = "hold"
+            else:
+                self.scene, size, completed_request = target
+                self.tray_pending = [request for request in self.tray_pending if request != completed_request]
+                self.tray_nut_size = size if self.scene.part.kind == "nut" else None
+                self._plan_tray()
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
         elif self.stage == "bore_start":
             if self._configure_bolt_insertion():
                 self._waypoint("inspect", "bore_align", near=False, settle=8)
             else:
-                self.stage = "hold"
+                self.stage = self._next_skill()
         elif self.stage == "bore_align":
             if self._align_bore(observation):
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
             else:
-                self.stage = "hold"
+                self.stage = self._next_skill()
         elif self.stage == "top_grasp":
-            if self.kind == "washer":
+            if self.kind == "washer" or (self.kind == "nut" and self.tray_nut_size is not None):
                 point, orientation = self.waypoints["top_grasp"]
-                refined = refine_washer(observation["images"]["wrist"], observation["proprio"], point)
+                image, proprio = observation["images"]["wrist"], observation["proprio"]
+                if self.kind == "washer":
+                    refined = refine_washer(image, proprio, point)
+                else:
+                    size = self.tray_nut_size
+                    flats, thickness, _ = NUTS[size]
+                    refined = refine_round_part(
+                        image, proprio, point, TABLE_Z + thickness, size / 2 + 3, flats * 500 - 1, size / 2 - 3
+                    )
                 if refined is not None:
                     self.waypoints["top_grasp"] = (refined, orientation)
                     self.waypoints["lift"] = (refined + .15 * UP, orientation)

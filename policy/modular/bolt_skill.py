@@ -16,9 +16,10 @@ BOLTS = {
     30: (.030, .100, .0187, .046, (.0072, -.0825), .035),
 }
 BOLT_REQUEST = re.compile(
-    r"\b(?:(?P<metric>m\d+)(?:x\d+)?\s+bolt|(?P<relative>smaller|shorter)(?:\s+bolt|\s+of the two bolts)"
-    r"|bolt(?P<nearer>\s+nearer the tray))\b\s+(?:in|into)\s+"
-    r"(?:(?:its|the|a)\s+)?(?:matching\s+)?(?:hole|bore)\b"
+    r"\b(?:(?P<metric>m\d+)(?:\s*[x×]\s*\d+)?\s+(?:bolt|screw)"
+    r"|(?P<relative>smaller|shorter)(?:\s+(?:bolt|screw)|\s+of the two (?:bolts|screws))"
+    r"|(?:bolt|screw)(?P<nearer>\s+(?:nearer|closest to|nearest to) the tray))\b\s+"
+    r"(?:in|inside|into|within)\s+(?:(?:its|the|a)\s+)?(?:matching\s+)?(?:hole|bore)\b"
 )
 
 
@@ -32,7 +33,7 @@ def bore_request(instruction):
         return metric if metric in BOLTS else None
     if match["relative"]:
         return 0
-    if match["nearer"] and "matches" in instruction[match.end():]:
+    if match["nearer"]:
         return -1
     return None
 
