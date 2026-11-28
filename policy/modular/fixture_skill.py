@@ -35,13 +35,26 @@ def hex_prism(center, yaw, flats, thickness):
                            for z in (-thickness / 2, thickness / 2)])
 
 
-def foreground(current, goal):
+def foreground(current, goal, min_area=125):
     gray = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY).astype(np.int16)
     bg = cv2.cvtColor(goal, cv2.COLOR_BGR2GRAY).astype(np.int16)
     mask = ((gray - bg > 16) & (current.max(axis=2) - current.min(axis=2) < 48) & (gray > 72))
     mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    return [c for c in contours if 125 < cv2.contourArea(c) < 2600]
+    return [c for c in contours if min_area < cv2.contourArea(c) < 2600]
+
+
+def goal_nut_size(cameras, masks, targets):
+    votes = set()
+    for camera, contours in zip(cameras, masks):
+        if not contours:
+            continue
+        centers = [np.mean(c[:, 0], axis=0) for c in contours]
+        errors = sorted((min(np.linalg.norm(camera.project(p[None])[0] - center)
+                             for center in centers), size) for size, p in targets.items())
+        if errors[0][0] < 16 and errors[1][0] - errors[0][0] > 9:
+            votes.add(errors[0][1])
+    return votes.pop() if len(votes) == 1 else None
 
 
 def nut_target(images, goal, size):
@@ -62,18 +75,15 @@ def nut_target(images, goal, size):
             cv2.drawContours(mask, [contour], -1, 1, cv2.FILLED)
             templates.append(Template(camera, mask, 24))
         masks.append(templates)
-        goal_masks.append(foreground(b, a))
-    best = None
-    for metric in (size,) if size else NUTS:
-        flats, thickness, local_seat = NUTS[metric]
-        seat = fixture[:2] + yaw_matrix(fixture[2]) @ local_seat
-        target = np.r_[seat, TABLE_Z + .115]
-        if not any(
-            np.linalg.norm(point - np.mean(contour[:, 0], axis=0)) < 29
-            for camera, contours in zip(cameras, goal_masks)
-            for point in camera.project(target[None, :]) for contour in contours
-        ):
-            continue
+        goal_masks.append(foreground(b, a, min_area=24))
+    rotation = yaw_matrix(fixture[2])
+    targets = {m: np.r_[fixture[:2] + rotation @ local, TABLE_Z + .115]
+               for m, (_, _, local) in NUTS.items()}
+    metric_goal = goal_nut_size(cameras, goal_masks, targets)
+    if metric_goal is None or (size and metric_goal != size):
+        return None
+    fits = {}
+    for metric, (flats, thickness, _) in NUTS.items():
         z = TABLE_Z + thickness / 2
         for template in masks[1]:
             x, y, w, h = cv2.boundingRect(template.mask)
@@ -95,6 +105,10 @@ def nut_target(images, goal, size):
                                 options={"maxiter": 9, "ftol": .002, "xtol": .015})
                        for yaw in starts), key=lambda f: f.fun)
             score, left, right, center = evaluate(fit.x, details=True)
-            if left > .50 and right > .61 and (best is None or score > best[0]):
-                best = score, center, fit.x[2], target, fixture[2] + np.pi / 2, metric
-    return None if best is None else best[1:]
+            if left > .50 and right > .61 and (metric not in fits or score > fits[metric][0]):
+                fits[metric] = score, center, fit.x[2]
+    candidate = fits.get(metric_goal)
+    if candidate is None or max(f[0] for f in fits.values()) - candidate[0] > .03:
+        return None
+    _, center, yaw = candidate
+    return center, yaw, targets[metric_goal], fixture[2] + np.pi / 2, metric_goal

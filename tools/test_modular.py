@@ -11,7 +11,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "rc_sdk"))
 from policy.modular import ModularPolicy, overhead
-from policy.modular.fixture_skill import nut_request
+from policy.modular.fixture_skill import goal_nut_size, nut_request
 from policy.modular.motion import FLANGE_SPEED, HOME_Q, Motion
 from policy.modular.vision import Part, Scene
 
@@ -24,6 +24,15 @@ class ModularTests(unittest.TestCase):
         self.assertIsNone(nut_request("seat the m20 nut in its hex pocket"))
         self.assertIsNone(nut_request("put the nut in the tray"))
         self.assertIsNone(nut_request("put the nut near the hex pocket"))
+
+    def test_goal_nut_size_rejects_ambiguous_and_conflicting_views(self):
+        camera = type("Camera", (), {"project": lambda self, points: points[:, :2]})()
+        targets = {24: np.array([0., 0., 0.]), 30: np.array([30., 0., 0.]),
+                   36: np.array([60., 0., 0.])}
+        point = lambda x: np.array([[[x, 0.]]])
+        self.assertEqual(goal_nut_size([camera, camera], [[point(32)], []], targets), 30)
+        self.assertIsNone(goal_nut_size([camera, camera], [[point(15)], []], targets))
+        self.assertIsNone(goal_nut_size([camera, camera], [[point(31)], [point(59)]], targets))
 
     def test_waypoint_limits_and_inverse_kinematics(self):
         motion = Motion()
