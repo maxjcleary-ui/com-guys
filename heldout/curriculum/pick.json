@@ -1,0 +1,11 @@
+{
+  "task_id": "curriculum_screw_pick",
+  "kind": "tabletop",
+  "visibility": "public",
+  "description": "Grip a lying SimReady M16x50 screw and raise it 6 cm above its settled start height.",
+  "instructions": ["Pick up the screw and hold it above the table.", "Lift the screw and keep holding it."],
+  "parts": [{"id": "fastener", "part": "bolt_m16x50",
+             "spawn": {"xy": [0.72, -0.24], "jitter": [0.02, 0.02], "yaw_jitter_deg": 15}}],
+  "clutter": [{"part": "nut_m16"}, {"part": "washer_m20"}],
+  "lift_m": 0.06
+}
