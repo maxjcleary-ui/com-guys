@@ -12,7 +12,7 @@ from .fixture_skill import NUTS, nut_request, nut_target
 from .grounding import LEAVE, SEAT, tray_requests
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
-from .vision import perceive, refine_round_part, refine_washer, unit
+from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit
 
 ZERO = np.zeros(6)
 UP = np.array([0., 0., 1.])
@@ -25,6 +25,21 @@ def overhead(axis, reference):
     if along @ reference < 0:
         along = -along
     return np.column_stack((along, np.cross(-UP, along), -UP))
+
+
+def clears_fixture_at_bolt_grasp(scene, grasp, orientation):
+    along_tray = scene.tray_axis[:2]
+    across_tray = np.array([along_tray[1], -along_tray[0]])
+    basis = np.column_stack((across_tray, along_tray))
+    center = (grasp[:2] - scene.tray[:2]) @ basis + TRAY_CENTER
+    axes = basis.T @ orientation[:2, :2]
+    half = np.array([.020, .082])
+    block = FIXTURE_BOXES[0][:, :2]
+    lower, upper = block.min(axis=0), block.max(axis=0)
+    offset = center - (lower + upper) / 2
+    block_half = (upper - lower) / 2 + .006
+    return bool(np.any(np.abs(offset) > block_half + np.abs(axes) @ half)
+                or np.any(np.abs(axes.T @ offset) > half + np.abs(axes.T) @ block_half))
 
 
 class ModularPolicy(Policy):
@@ -106,9 +121,11 @@ class ModularPolicy(Policy):
         grasp = part.center + (0.1325 if part.kind == "washer" else 0.125) * UP
         if part.kind == "bolt":
             grasp -= .012 * part.axis
+            if not clears_fixture_at_bolt_grasp(self.scene, grasp, orientation):
+                return False
         lift = grasp + .15 * UP
         tray_high = self.scene.tray + .285 * UP
-        drop = self.scene.tray + (.173 if part.kind == "bolt" else .145) * UP
+        drop = self.scene.tray + (.203 if part.kind == "bolt" else .145) * UP
         if self.tray_nut_size is not None:
             drop = self.scene.tray + (.129 + NUTS[self.tray_nut_size][1] / 2) * UP
         self.waypoints = {
@@ -259,8 +276,10 @@ class ModularPolicy(Policy):
                 self.scene, size, completed_request = target
                 self.tray_pending = [request for request in self.tray_pending if request != completed_request]
                 self.tray_nut_size = size if self.scene.part.kind == "nut" else None
-                self._plan_tray()
-                self._waypoint("approach", "top_grasp", near=False, settle=6)
+                if self._plan_tray():
+                    self._waypoint("approach", "top_grasp", near=False, settle=6)
+                else:
+                    self.stage = self._next_skill()
         elif self.stage == "bore_start":
             if self._configure_bolt_insertion():
                 self._waypoint("inspect", "bore_align", near=False, settle=8)

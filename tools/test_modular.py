@@ -10,7 +10,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "rc_sdk"))
-from policy.modular import ModularPolicy, overhead
+from policy.modular import ModularPolicy, clears_fixture_at_bolt_grasp, overhead
 from policy.modular.bolt_skill import bore_request
 from policy.modular.fixture_skill import goal_nut_size, nut_request
 from policy.modular.grounding import tray_requests
@@ -97,6 +97,12 @@ class ModularTests(unittest.TestCase):
             perceive.assert_called_once()
         self.assertGreater(np.max(np.abs(policy.commanded - HOME_Q)), .01)
         np.testing.assert_allclose(policy.commanded, after_next)
+
+    def test_bolt_grasp_checks_open_fingers_against_fixture_block(self):
+        scene = Scene(None, np.array([-.0735, 0., -.183]), np.array([0., 1., 0.]))
+        along = np.array([0., 1., 0.])
+        self.assertFalse(clears_fixture_at_bolt_grasp(scene, np.array([.16, 0., -.04]), overhead(along, along)))
+        self.assertTrue(clears_fixture_at_bolt_grasp(scene, np.array([.24, 0., -.04]), overhead(along, along)))
 
     def test_rejects_tray_as_reference_not_destination(self):
         policy = ModularPolicy()
