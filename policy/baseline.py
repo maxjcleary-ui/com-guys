@@ -40,6 +40,7 @@ WASHER_OPENING_TOLERANCE = 0.04
 WASHER_APPROACH_OPENING = 0.58
 WASHER_CLOSE_OPENING = 0.46
 WASHER_GRASPED_OPENING = 0.461
+TRAY_LOCAL = (-0.0735, 0.0)  # tray inner-rectangle centre in fixture-local coordinates (fixture_v3.json)
 SIDE_CAMERAS = {
     "left": (
         np.array([1.0258, 0.3027, 0.0043]),
@@ -187,6 +188,27 @@ class BaselinePolicy(Policy):
         self._episode = None
 
     # ---- perception -------------------------------------------------------------------------------------
+    def _fixture_goal(self, obs: dict[str, Any]) -> tuple[np.ndarray, np.ndarray] | None:
+        """Tray placement point and yaw axis from the fixture silhouette fit.
+
+        Returns the seat (tray) position and the tray's long axis in the base
+        frame, or None when the fixture fit does not converge.
+        """
+        from policy.fixture_perception import estimate_scene
+
+        scene = estimate_scene(obs, self.arm)
+        fixture = scene.fixture
+        if fixture is None:
+            return None
+        tray = fixture.local_to_base(TRAY_LOCAL)
+        axis = fixture.local_to_base((0.0, 1.0)) - fixture.xy
+        self.debug.update(
+            fixture_xy=fixture.xy.tolist(),
+            fixture_yaw_deg=math.degrees(fixture.yaw),
+            fixture_iou=fixture.silhouette_iou,
+        )
+        return tray, axis / np.linalg.norm(axis)
+
     def _locate_from_side_views(self, obs: dict[str, Any]) -> bool:
         """Locate moved part and tray from cameras that do not move with the arm."""
         regions = []
@@ -215,9 +237,18 @@ class BaselinePolicy(Policy):
             return False
         self.part_xy, gap, flat = match
         self.part_kind = "washer" if flat else "bolt"
+        fixture_goal = self._fixture_goal(obs)
         areas, points = zip(*target_rows)
-        self.goal_xy = np.average(points, axis=0, weights=areas)
-        self.goal_axis = np.array([1.0, 0.0])
+        blob_xy = np.average(points, axis=0, weights=areas)
+        if fixture_goal is not None:
+            self.goal_xy, self.goal_axis = fixture_goal
+            self.debug["goal_source"] = "fixture_perception"
+            self.debug["blob_goal_xy"] = blob_xy.tolist()
+            self.debug["blob_goal_err_mm"] = float(np.linalg.norm(blob_xy - self.goal_xy) * 1000)
+        else:
+            self.goal_xy = blob_xy
+            self.goal_axis = np.array([1.0, 0.0])
+            self.debug["goal_source"] = "changed_blobs"
         self.debug.update(
             locate_method="verified_side_views",
             part_xy_home=self.part_xy.tolist(),
