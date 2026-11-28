@@ -48,7 +48,7 @@ app = modal.App("rc-engine", image=image)
 
 
 @app.function(
-    gpu="L4",              # cheap GPU; EGL rendering is ~30x faster than CPU
+    gpu=["L4", "A10G", "T4", "L40S"],  # first free GPU wins; EGL rendering is ~30x faster than CPU
     timeout=24 * 60 * 60,  # allow long data-generation sessions
     scaledown_window=15 * 60,
     max_containers=1,      # one engine; episodes keep state on the server
