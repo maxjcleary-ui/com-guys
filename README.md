@@ -74,8 +74,9 @@ python3 tools/eval_modular.py --pack /path/to/reality-check-practice --seeds 0 1
 ```
 
 The local evaluator needs Python 3.12, MuJoCo 4.0.1, NumPy, SciPy, Pillow,
-OpenCV and PyOpenGL for EGL rendering. Timing is **in-process**; it excludes
-HTTP and image encoding. The evaluator stops at the dashboard's 60-second
+OpenCV and PyOpenGL for EGL rendering. The evaluator renders each current
+camera on access at that control step. Timing is **in-process**; it excludes
+HTTP, rendering, and image encoding. The evaluator stops at the dashboard's 60-second
 policy budget or 1,200 control steps. For a transport-inclusive check use
 the pack's `practice run --judged --scenario-seconds 60` with the selected
 manifest and actual model snapshot.

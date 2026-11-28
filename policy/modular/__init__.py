@@ -86,10 +86,9 @@ class ModularPolicy(Policy):
             return False
         part = self.scene.part
         _, home_rotation = self.motion.palm(self.commanded)
-        orientation = overhead(part.axis, home_rotation[:, 0])
-        if part.kind == "washer":
-            orientation = overhead(self.scene.tray_axis, home_rotation[:, 0])
         place_axis = self.scene.tray_axis if part.kind == "bolt" else np.cross(UP, self.scene.tray_axis)
+        pick_axis = part.axis if part.kind == "bolt" else place_axis
+        orientation = overhead(pick_axis, home_rotation[:, 0])
         place_orientation = overhead(place_axis, orientation[:, 0])
         grasp = part.center + (0.125 if part.kind == "bolt" else 0.1325) * UP
         if part.kind == "bolt":

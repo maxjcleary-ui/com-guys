@@ -1,6 +1,7 @@
 """Run the modular policy against the public engine without HTTP or idle renders."""
 
 import argparse
+from collections.abc import Mapping
 import json
 import os
 from pathlib import Path
@@ -12,38 +13,71 @@ TASK = "bolt_to_tray"
 ACT_BUDGET = 60
 
 
+class CameraFrames(Mapping):
+    def __init__(self, env):
+        self.env = env
+        self.cameras = {cam.name: (cam.width, cam.height) for cam in env.spec.cameras}
+        self.frames = {}
+        self.step = env.step_count
+        self.seconds = 0.
+
+    def __len__(self):
+        return len(self.cameras)
+
+    def __iter__(self):
+        return iter(self.cameras)
+
+    def __getitem__(self, name):
+        from rc_engine.schema import _jpeg_b64
+
+        if name not in self.frames:
+            if self.env.step_count != self.step:
+                raise RuntimeError("cannot render a camera after advancing its observation")
+            start = perf_counter()
+            self.frames[name] = _jpeg_b64(self.env._grab(self.env.data, name, self.cameras[name]), 90)
+            self.seconds += perf_counter() - start
+        return self.frames[name]
+
+
 def run_seed(env, policy, seed, steps):
-    from rc_engine.schema import encode_obs, parse_action
+    from rc_engine.schema import SCHEMA_VERSION, encode_proprio, parse_action
 
     env.configure_episode("three_view", steps)
+    env.render = False
     raw = env.reset(seed)
+    goal = env.spec.episode_goal.jpeg(90)
+    instruction = env.spec.sentence()
     episode_id = uuid4().hex
     act_time = 0.0
     calls = 0
     clamped = dict.fromkeys(("tcp_speed", "elbow_speed", "joint_clamp"), 0)
     result = None
     while result is None or not result.done:
-        observation = encode_obs(env.spec, env.step_count, raw, 90)
-        observation.update(episode_id=episode_id)
+        images = CameraFrames(env)
+        observation = {
+            "schema_version": SCHEMA_VERSION,
+            "episode_id": episode_id,
+            "step": env.step_count,
+            "task_id": env.spec.policy_task_id(),
+            "instruction": instruction,
+            "images": images,
+            "goal": goal,
+            "proprio": encode_proprio(raw),
+        }
         start = perf_counter()
         action = policy.act(observation)
-        act_time += perf_counter() - start
+        act_time += perf_counter() - start - images.seconds
         calls += 1
         if act_time >= ACT_BUDGET:
             break
         actions = parse_action(action)
-        env.render = False
-        try:
-            for item in actions:
-                result = env.step(item)
-                for key in clamped:
-                    clamped[key] += result.limits["speed_scaled"][key]
-                if result.done:
-                    break
-        finally:
-            env.render = True
-        if not result.done:
-            raw = env._obs()
+        for item in actions:
+            result = env.step(item)
+            for key in clamped:
+                clamped[key] += result.limits["speed_scaled"][key]
+            if result.done:
+                break
+        raw = result.obs
     stop = result.limits.get("protective_stop") if result else None
     completed = result is not None and result.success
     return {
