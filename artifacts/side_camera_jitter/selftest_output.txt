@@ -1,0 +1,26 @@
+
+[1/4] manifest.json
+PASS manifest.json is valid (model link is supplied in the dashboard; weights not downloaded)
+
+[2/4] your entry point (policy.example:ExamplePolicy)
+PASS policy.example:ExamplePolicy imported (rc_runtime not importable here, so with importlib only; `python -I -m rc_runtime --selfcheck` in the image runs the loader checks)
+SKIP load()/act() not run: load() imports a package that is not installed here (No module named 'safetensors'; the judged image has it)
+
+[3/4] example servers in examples/
+SKIP examples/server_fastapi: fastapi/uvicorn are not installed here (they are in the judged image)
+PASS examples/server_stdlib: /healthz 200 {} (plain python (rc_runtime not importable here))
+PASS examples/server_stdlib: /readyz ready after weights load, contract v0, schema_version 3
+PASS examples/server_stdlib: /act echoes episode_id/step (body + headers) and returns a valid joint_delta (1 action)
+PASS examples/server_stdlib: malformed /act (missing step) -> 400
+
+[4/4] SDK server HTTP contract
+PASS /healthz 200 {} immediately (after 1 ms, pre-weights)
+PASS /readyz not-ready before load, contract v0, schema_version 3, capabilities
+PASS /readyz flips ready after load() completes
+PASS /act echoes episode_id/step verbatim (body + X-RC-* headers) + action
+PASS malformed /act (missing step) -> 400 with readable message
+PASS /act rejects schema v2 and incomplete goal views
+PASS a failed load() stays not-ready and exposes only a bounded error
+
+13 passed · 2 skipped · 0 notes
+CONTRACT ONLY: the contract checks passed, but your load()/act() were NOT run: load() imports a package that is not installed here (No module named 'safetensors'; the judged image has it). Next step: install that package locally and re-run, or run the practice tool (contestants/PRACTICE.md), which uses the judged image.

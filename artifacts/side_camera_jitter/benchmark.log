@@ -1,0 +1,10 @@
+side-camera jitter benchmark
+seeds: 500-619 (final seeds 9000-9019 intentionally unused)
+model: bounded ±15 mm/axis translation and ±1.5 deg/axis rotation camera perturbations, ±0.7 px detection noise
+cases: 120
+envelope containment: 120/120 = 1.000
+naive fixed-extrinsic acquisition within 20 mm: 77/120 = 0.642
+center error mean/p95/max mm: 18.5/30.9/40.8
+radius mean/p95/max mm: 59.0/68.2/78.7
+coarse_find runtime mean/p95/max ms: 3.76/3.91/4.22
+artifacts: jitter_benchmark.png, representative_overlays.png, worst_case_geometry.png, metrics.json, metrics.csv

@@ -1,0 +1,9 @@
+test_coarse_envelope_contains_representative_jittered_cases (tests.test_side_camera_jitter.SideCameraJitterTests) ... ok
+test_envelope_is_coarse_not_precision (tests.test_side_camera_jitter.SideCameraJitterTests) ... ok
+test_official_bounds_are_wired (tests.test_side_camera_jitter.SideCameraJitterTests) ... ok
+test_unperturbed_triangulation_recovers_point (tests.test_side_camera_jitter.SideCameraJitterTests) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.092s
+
+OK

@@ -1,0 +1,41 @@
+{
+  "benchmark": "synthetic projective geometry for side-camera coarse Find",
+  "seeds": [
+    500,
+    619
+  ],
+  "cases": 120,
+  "jitter_bound": {
+    "translation_m_per_axis": 0.015,
+    "rotation_deg_per_axis": 1.5
+  },
+  "pixel_noise_bound_px_per_axis": 0.7,
+  "jitter_samples_per_case": 96,
+  "center_error_m": {
+    "mean": 0.018472161940292237,
+    "p50": 0.018049544449514725,
+    "p95": 0.03093120358943864,
+    "max": 0.04082480252116717
+  },
+  "nominal_center_error_m": {
+    "mean": 0.01844056233894959,
+    "p95": 0.029349066678111494,
+    "max": 0.043812034190676356
+  },
+  "envelope_radius_m": {
+    "mean": 0.05903132050473857,
+    "min": 0.05247969744326088,
+    "p95": 0.06822859278980568,
+    "max": 0.07869011810215203
+  },
+  "envelope_containment_rate": 1.0,
+  "envelope_contained_cases": 120,
+  "naive_fixed_extrinsic_acquisition_rate_20mm": 0.6416666666666667,
+  "naive_fixed_extrinsic_acquired_cases": 77,
+  "coarse_find_runtime_ms": {
+    "mean": 3.7595515833359627,
+    "p95": 3.9144834500149273,
+    "max": 4.216090999989319
+  },
+  "interpretation": "The center is not precision; the radius is the wrist-camera search handoff."
+}
