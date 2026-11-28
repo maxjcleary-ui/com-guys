@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 
 from policy.demos import retrieve
+from policy.goals import interpret
 from policy.kin import SIDE_FOVY, TABLE_Z, WASHER_CLEARANCE, WASHER_FINGER_REACH, WRIST_FOVY, Arm, pixel_rays, rays_to_plane
 
 try:
@@ -400,6 +401,14 @@ class BaselinePolicy(Policy):
             self.waypoints: list[tuple] = []
             self.pose = None
             self.stage, self.debug = "locate", {}
+            self.goal_plan = interpret(obs["instruction"])
+            self.debug["goal_plan"] = [
+                {"part": item.part.value, "seat": item.seat.value, "selector": item.selector}
+                for item in self.goal_plan.placements
+            ]
+            if self.goal_plan.skill_family != "pick_to_tray":
+                self.stage = "unsupported_goal_safe_hold"
+                return {"type": "action_chunk", "actions": self._hold(CHUNK)}
             if self._locate_from_side_views(obs):
                 self.stage = "look"
                 self._start_look()
