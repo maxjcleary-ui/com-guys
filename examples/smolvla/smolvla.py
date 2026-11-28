@@ -39,7 +39,6 @@ from PIL import Image
 from rc_sdk.contract import CAMERA_VIEWS, MAX_JOINT_DELTA
 from rc_sdk.policy import Policy
 
-WEIGHTS_DIR = Path("/weights")
 MODEL_ID = "lerobot/smolvla_base"
 # Camera slots named by the smolvla_base config (input_features).
 CAMERA_KEYS = (
@@ -51,12 +50,13 @@ CAMERA_KEYS = (
 
 def _weights_source() -> str:
     """Require mounted checkpoint files unless local fallback is opted into."""
-    if WEIGHTS_DIR.is_dir() and any(WEIGHTS_DIR.iterdir()):
-        return str(WEIGHTS_DIR)
+    weights_dir = Path(os.environ.get("RC_WEIGHTS_DIR") or "/weights")
+    if weights_dir.is_dir() and any(weights_dir.iterdir()):
+        return str(weights_dir)
     if os.environ.get("RC_ALLOW_BASE_MODEL_FALLBACK") == "1":
         print("[example] WARNING: using development-only public base model fallback", flush=True)
         return MODEL_ID
-    raise RuntimeError("pinned weights are missing from /weights")
+    raise RuntimeError(f"pinned weights are missing from {weights_dir}")
 
 
 def _jpeg_chw(payload: str, view: str) -> torch.Tensor:
