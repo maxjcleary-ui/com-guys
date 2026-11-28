@@ -3,7 +3,7 @@
 # (e.g. the modal-h100 Devin outpost). Runs the public engine natively with EGL,
 # serves our Policy class with rc_sdk, and drives both with the organisers' runner.
 #
-#   tools/gpu_practice.sh WEIGHTS_DIR [runner args...]
+#   RC_PACK_DIR=/path/to/reality-check-practice tools/gpu_practice.sh WEIGHTS_DIR [runner args...]
 #   tools/gpu_practice.sh /path/to/weights --seeds 0-3 --tasks bolt_to_tray
 #
 # Defaults: --tasks bolt_to_tray,bolt_and_nut_to_fixture --seeds 0-1 --judged.
@@ -14,11 +14,12 @@ set -euo pipefail
 [[ $# -ge 1 ]] || { sed -n '2,11p' "$0" >&2; exit 2; }
 weights=$(realpath "$1"); shift
 policy_repo=$(cd "$(dirname "$0")/.." && pwd)
-pack=${RC_PACK_DIR:-$policy_repo/../reality-check-contestants}
+pack=${RC_PACK_DIR:?set RC_PACK_DIR to the unzipped contestant pack (reality-check-practice/, with contestants/SAFETY.md)}
 logs=${RC_LOG_DIR:-$policy_repo/.practice}
 mkdir -p "$logs"
 
-[[ -d $pack/.git ]] || git clone https://github.com/lucasucal/reality-check-contestants "$pack"
+[[ -f $pack/contestants/SAFETY.md ]] || { echo "$pack is an old pack (no contestants/SAFETY.md); use the latest zip" >&2; exit 2; }
+echo "contestant pack $(cat "$pack/PUBLISHED_FROM" 2>/dev/null || echo unknown)"
 (cd "$pack/engine" && uv sync -q)
 (cd "$pack/runner" && uv sync -q)
 
