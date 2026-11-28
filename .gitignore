@@ -10,3 +10,4 @@ weights/
 *.pt
 *.safetensors
 *.ckpt
+.practice/
