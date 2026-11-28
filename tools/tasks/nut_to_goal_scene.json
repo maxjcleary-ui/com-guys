@@ -1,0 +1,11 @@
+{
+  "task_id": "nut_to_goal_scene",
+  "wire_id": "4",
+  "instruction": "Match the finished scene.",
+  "parts": [
+    {"id": "target", "part": "nut_m36", "spawn": {"xy": [0.75, -0.33], "jitter": [0.03, 0.03], "yaw_jitter_deg": 35}},
+    {"id": "decoy", "part": "bolt_m16x50", "spawn": {"xy": [0.80, -0.14], "jitter": [0.02, 0.02]}}
+  ],
+  "goals": [{"part": "target", "seat": "tray"}],
+  "decoys": [{"part": "decoy", "not_in": ["tray"]}]
+}

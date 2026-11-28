@@ -1,0 +1,11 @@
+{
+  "task_id": "washer_to_catch_basin",
+  "wire_id": "4",
+  "instruction": "Deposit the M33 ring inside the catch basin; leave the screw where it is.",
+  "parts": [
+    {"id": "target", "part": "washer_m33", "spawn": {"xy": [0.67, -0.34], "jitter": [0.02, 0.02]}},
+    {"id": "decoy", "part": "bolt_m16x50", "spawn": {"xy": [0.82, -0.18], "jitter": [0.02, 0.02]}}
+  ],
+  "goals": [{"part": "target", "seat": "tray"}],
+  "decoys": [{"part": "decoy", "not_in": ["tray"]}]
+}

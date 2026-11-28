@@ -17,7 +17,8 @@ NUTS = {
 HEX_ANGLES = np.arange(6) * np.pi / 3 + np.pi / 6
 HEX = np.column_stack((np.cos(HEX_ANGLES), np.sin(HEX_ANGLES))) / np.sqrt(3)
 NUT_REQUEST = re.compile(
-    r"\b(?:m(\d+)\s+)?nut\s+(?:in|into)\s+(?:(?:the|its|a)\s+)?(?:matching\s+)?hex(?:agonal)?\s+pocket\b"
+    r"\b(?:m(\d+)\s+)?(?:hex(?:agonal)?\s+)?nut\s+(?:in|inside|into|within)\s+"
+    r"(?:(?:the|its|a)\s+)?(?:matching\s+)?(?:hex(?:agonal)?\s+(?:pocket|socket|recess)|pocket)\b"
 )
 
 
@@ -57,17 +58,8 @@ def goal_nut_size(cameras, masks, targets):
     return votes.pop() if len(votes) == 1 else None
 
 
-def nut_target(images, goal, size):
-    cameras = [Camera(*args) for args in CAMERAS]
-    current = [decode(images[cam.name]) for cam in cameras]
-    goals = [decode(goal[cam.name]) for cam in cameras]
-    if any(im is None or im.shape != (360, 640, 3) for im in current + goals):
-        return None
-    fixture = localize_fixture(cameras, goals)
-    if fixture is None:
-        return None
+def nut_templates(cameras, current, goals):
     masks = []
-    goal_masks = []
     for camera, a, b in zip(cameras, current, goals):
         templates = []
         for contour in foreground(a, b):
@@ -75,13 +67,36 @@ def nut_target(images, goal, size):
             cv2.drawContours(mask, [contour], -1, 1, cv2.FILLED)
             templates.append(Template(camera, mask, 24))
         masks.append(templates)
-        goal_masks.append(foreground(b, a, min_area=24))
+    return masks
+
+
+def nut_target(images, goal, size):
+    cameras = [Camera(*args) for args in CAMERAS]
+    if any(cam.name not in images or cam.name not in goal for cam in cameras):
+        return None
+    current = [decode(images[cam.name]) for cam in cameras]
+    goals = [decode(goal[cam.name]) for cam in cameras]
+    if any(im is None or im.shape != (360, 640, 3) for im in current + goals):
+        return None
+    fixture = localize_fixture(cameras, goals)
+    if fixture is None:
+        return None
+    goal_masks = [foreground(b, a, min_area=24) for a, b in zip(current, goals)]
     rotation = yaw_matrix(fixture[2])
     targets = {m: np.r_[fixture[:2] + rotation @ local, TABLE_Z + .115]
                for m, (_, _, local) in NUTS.items()}
     metric_goal = goal_nut_size(cameras, goal_masks, targets)
     if metric_goal is None or (size and metric_goal != size):
         return None
+    fits = fit_nuts(cameras, nut_templates(cameras, current, goals))
+    candidate = fits.get(metric_goal)
+    if candidate is None or max(f[0] for f in fits.values()) - candidate[0] > .03:
+        return None
+    _, center, yaw = candidate
+    return center, yaw, targets[metric_goal], fixture[2] + np.pi / 2, metric_goal
+
+
+def fit_nuts(cameras, masks):
     fits = {}
     for metric, (flats, thickness, _) in NUTS.items():
         z = TABLE_Z + thickness / 2
@@ -107,8 +122,4 @@ def nut_target(images, goal, size):
             score, left, right, center = evaluate(fit.x, details=True)
             if left > .50 and right > .61 and (metric not in fits or score > fits[metric][0]):
                 fits[metric] = score, center, fit.x[2]
-    candidate = fits.get(metric_goal)
-    if candidate is None or max(f[0] for f in fits.values()) - candidate[0] > .03:
-        return None
-    _, center, yaw = candidate
-    return center, yaw, targets[metric_goal], fixture[2] + np.pi / 2, metric_goal
+    return fits

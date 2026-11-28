@@ -13,14 +13,31 @@ sys.path.insert(0, str(ROOT / "rc_sdk"))
 from policy.modular import ModularPolicy, overhead
 from policy.modular.bolt_skill import bore_request
 from policy.modular.fixture_skill import goal_nut_size, nut_request
+from policy.modular.grounding import tray_requests
 from policy.modular.motion import FLANGE_SPEED, HOME_Q, Motion
 from policy.modular.vision import Part, Scene
 
 
 class ModularTests(unittest.TestCase):
+    def test_tray_requests_parse_synonyms_and_distinct_destinations(self):
+        self.assertEqual(
+            tray_requests("seat the nut in its pocket, then deposit the m33 ring inside the catch basin"),
+            [("washer", 33, None)],
+        )
+        self.assertEqual(tray_requests("put the m24 nut and washer into the bin"),
+                         [("nut", 24, None), ("washer", None, None)])
+        self.assertEqual(tray_requests("pick up the washer and put it in the tray"),
+                         [("washer", None, None)])
+        self.assertEqual(tray_requests("insert the bolt nearer the tray into the hole"), [])
+        self.assertEqual(tray_requests("put the screw closest to the tray inside the bin"),
+                         [("bolt", None, "closest to the tray")])
+        self.assertEqual(tray_requests("leave the washer in the tray"), [])
+
     def test_bore_requests_select_metric_or_relative_bolt(self):
         self.assertEqual(bore_request("insert the m16x50 bolt into its matching bore"), 16)
+        self.assertEqual(bore_request("seat the m24 × 70 screw inside its matching hole"), 24)
         self.assertEqual(bore_request("put the shorter of the two bolts in its hole"), 0)
+        self.assertEqual(bore_request("move the screw closest to the tray into its hole"), -1)
         self.assertIsNone(bore_request("put the m24 bolt in the tray"))
         self.assertIsNone(bore_request("put the m20 bolt in its bore"))
 
@@ -28,6 +45,7 @@ class ModularTests(unittest.TestCase):
         self.assertEqual(nut_request("seat the nut in its matching hex pocket"), 0)
         self.assertEqual(nut_request("seat the m24 nut in its hex pocket"), 24)
         self.assertEqual(nut_request("seat the m36 nut in its hexagonal pocket"), 36)
+        self.assertEqual(nut_request("deposit the m30 hex nut inside the matching hex socket"), 30)
         self.assertIsNone(nut_request("seat the m20 nut in its hex pocket"))
         self.assertIsNone(nut_request("put the nut in the tray"))
         self.assertIsNone(nut_request("put the nut near the hex pocket"))
