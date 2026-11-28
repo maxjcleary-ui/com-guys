@@ -195,6 +195,55 @@
       "rescored": false,
       "report": "runs/run106.pdf",
       "leaderboard_snapshot": "runs/leaderboard-1710.pdf"
+    },
+    {
+      "run": 120,
+      "submitted": "2026-11-28T17:59:00Z",
+      "scored": "2026-11-28T18:04:00Z",
+      "repo_ref": "075cfdd6968d8a6441818201bd23426bab195419",
+      "branch": "submit/modular-v1.2",
+      "hf_model": "menobi/com-guys-policy",
+      "hf_revision": "411623c3b32c21bb58afd76c3f8dc9b27b0dec21",
+      "runtime": "rc-policy-v13",
+      "engine": "engine-v2",
+      "change": "v1.2: broader grounding and bolt tray contact clearance",
+      "total": 12.77,
+      "rank": 14,
+      "teams": 19,
+      "top3_cutoff": 79.78,
+      "leader": 89.1,
+      "tasks": {
+        "bolt_to_tray": 99.82,
+        "bolt_and_nut_to_fixture": 0.92,
+        "hidden_1": 0.0,
+        "hidden_2": 0.94,
+        "hidden_3": 0.0,
+        "hidden_4": 0.0
+      },
+      "public_reps": {
+        "bolt_to_tray": [
+          {"result": "SUCCESS", "steps": 211, "precision": 1.0, "points": 100.08},
+          {"result": "SUCCESS", "steps": 195, "precision": 1.0, "points": 101.21},
+          {"result": "SUCCESS", "steps": 213, "precision": 1.0, "points": 99.94},
+          {"result": "SUCCESS", "steps": 243, "precision": 1.0, "points": 98.04}
+        ],
+        "bolt_and_nut_to_fixture": [
+          {"result": "MISSED", "steps": 1200, "precision": null, "points": 0.38},
+          {"result": "MISSED", "steps": 1200, "precision": null, "points": 0.0},
+          {"result": "MISSED", "steps": 1200, "precision": null, "points": 3.3},
+          {"result": "MISSED", "steps": 1200, "precision": null, "points": 0.0}
+        ]
+      },
+      "hidden_note": "All repetitions ended normally",
+      "latency_ms": {
+        "p50": 3,
+        "p95": 5
+      },
+      "peak_memory_gib": 0.9,
+      "warnings": [],
+      "rescored": false,
+      "report": "runs/run120.pdf",
+      "leaderboard_snapshot": "runs/leaderboard-1810.pdf"
     }
   ]
 }
