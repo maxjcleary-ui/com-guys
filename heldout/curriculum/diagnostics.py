@@ -2,9 +2,10 @@
 
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 
-CARRY_PHASES = {"lift", "transfer", "align"}
+CARRY_PHASES = {"lift", "transfer", "align", "regrasp_transfer"}
 
 
 class Diagnostics:
@@ -57,10 +58,17 @@ class Diagnostics:
         goal = next(g for g in env.task.goals if g.part == self.part)
         seat = env.seats[goal.seat]
         measures = None if hasattr(env, "height") else env.goal_measures(goal)
+        robot_contacts = sorted({
+            tuple(sorted(env.model.geom(g).name or f"geom#{g}" for g in (a, b)))
+            for contact in env.data.contact[:env.data.ncon]
+            for a, b in [(int(contact.geom1), int(contact.geom2))]
+            if env._robot_geom[a] or env._robot_geom[b]
+        })
         record = {"step": env.step_count, "phase": self.phase, "part": self.part, "pads": self._contacts(),
                   "centre": bolt["centre"].round(4).tolist(), "axis": bolt["axis"].round(4).tolist(),
                   "tip": bolt["tip"].round(4).tolist(), "seat_xy": list(seat.xy),
-                  "tcp": env.data.site_xpos[env.tip].round(4).tolist(),
+                  "tcp": env.data.site_xpos[env.tip].round(4).tolist(), "robot_contacts": robot_contacts,
+                  "joint_target_error": round(float(np.max(np.abs(env.target - env.data.qpos[:6]))), 4),
                   "measures": None if measures is None else
                   {m.label: [round(float(m.err), 4), float(m.tol)] for m in measures}}
         self.trace.append(record)
@@ -75,6 +83,8 @@ class Diagnostics:
             return f"protective_stop:{stop['limit']}"
         if reason in ("act_budget", "step_limit"):
             return "timeout"
+        if reason in ("planner_blocked", "grasp_miss", "regrasp_setdown"):
+            return reason
         if not self.parts:
             return "unclassified"
         failed = next((g.goal.part for g in self.env.evaluate().goals if not g.met), self.part)

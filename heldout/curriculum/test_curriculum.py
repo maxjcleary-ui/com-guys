@@ -5,6 +5,7 @@ from rc_engine.tasks import variation
 from rc_engine.tasks.tabletop import HOLD_STEPS
 
 from .evaluate import PROFILES, class_actions, run_episode
+from .stress import KNOBS
 from .tasks import LiftEnv, load_curriculum
 
 
@@ -60,6 +61,32 @@ class CurriculumTest(unittest.TestCase):
         self.assertEqual(row["failure"], "misplace_or_misalign")
         self.assertTrue(row["part_stats"]["fastener"]["carried"])
         self.assertEqual(row["trace"][-1]["phase"], "retreat")
+
+    def test_regrasp_lays_down_a_head_down_bolt_and_seats_it(self):
+        self.addCleanup(load_curriculum)
+        catalog, _ = load_curriculum(KNOBS)
+        task = "curriculum_screw_insert"
+        env = catalog.make(task)
+        self.addCleanup(env.close)
+        row = run_episode(env, task, "hard", 102, oracle_mode="open-release-regrasp")
+        phases = {point["phase"]: point for point in row["trace"]}
+        self.assertLess(row["part_stats"]["fastener"]["start_axis_z"], -0.9)
+        self.assertEqual(phases["close"]["pads"], 2)
+        self.assertLess(abs(phases["regrasp_retreat"]["axis"][2]), 0.45)
+        self.assertEqual(phases["release"]["pads"], 0)
+        self.assertTrue(row["success"])
+
+    def test_regrasp_blocks_an_obstructed_side_lift(self):
+        self.addCleanup(load_curriculum)
+        catalog, _ = load_curriculum(KNOBS)
+        task = "curriculum_screw_insert"
+        env = catalog.make(task)
+        self.addCleanup(env.close)
+        row = run_episode(env, task, "hard", 107, oracle_mode="open-release-regrasp")
+        self.assertEqual(row["failure"], "planner_blocked")
+        self.assertIn("fixture_", row["detail"])
+        self.assertEqual(row["trace"][-1]["phase"], "lift")
+        self.assertIsNone(row["protective_stop"])
 
     def test_elevated_without_grasp_does_not_complete_pick(self):
         env = self.catalog.make("curriculum_screw_pick")

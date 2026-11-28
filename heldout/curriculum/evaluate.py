@@ -1,4 +1,4 @@
-"""Run paired seeds across the curriculum and the three DR levels."""
+"""Run paired seeds across the curriculum and its DR levels."""
 
 import argparse
 import importlib
@@ -43,12 +43,24 @@ def class_actions(env, obs, policy):
             obs = yield item
 
 
-def run_episode(env, task, level, seed, policy=None, screenshots=None, oracle_mode="legacy"):
+def run_episode(env, task, level, seed, policy=None, screenshots=None, oracle_mode="legacy",
+                frame_stride=None):
     env.configure_episode("three_view", 1200)
     env.render = False
     obs = env.reset(seed, {"profile": PROFILES[level.split("/")[0]]})
     prefix = f"{task}_{level.replace('/', '-')}_s{seed}"
     diagnostics = Diagnostics(env, screenshots, prefix) if policy is None else None
+    frames = screenshots / prefix if screenshots and frame_stride else None
+    frame_index = 0
+
+    def save_frame():
+        nonlocal frame_index
+        Image.fromarray(env._grab(env.data, "right", (640, 360))).save(frames / f"{frame_index:04d}.jpg")
+        frame_index += 1
+
+    if frames:
+        frames.mkdir()
+        save_frame()
     if screenshots:
         Image.fromarray(env._grab(env.data, "right", (640, 360))).save(screenshots / f"{prefix}_start.jpg")
     rollout = (oracle.actions(env, pick_only=isinstance(env, LiftEnv), note=diagnostics.note,
@@ -63,6 +75,8 @@ def run_episode(env, task, level, seed, policy=None, screenshots=None, oracle_mo
             result = env.step(action)
             if diagnostics:
                 diagnostics.step()
+            if frames and env.step_count % frame_stride == 0:
+                save_frame()
             if result.done:
                 reason = ("success" if result.success else "protective_stop"
                           if "protective_stop" in result.limits else "step_limit")
@@ -72,10 +86,18 @@ def run_episode(env, task, level, seed, policy=None, screenshots=None, oracle_mo
         pass
     except TimeoutError:
         reason = "act_budget"
+    except oracle.ClearanceError as exc:
+        reason, detail = "planner_blocked", str(exc)
+    except oracle.GraspError as exc:
+        reason, detail = "grasp_miss", str(exc)
+    except oracle.SetdownError as exc:
+        reason, detail = "regrasp_setdown", str(exc)
     except oracle.MotionError as exc:
         reason, detail = "oracle_error", str(exc)
     finally:
         rollout.close()
+    if frames and env.step_count % frame_stride:
+        save_frame()
     if screenshots:
         Image.fromarray(env._grab(env.data, "right", (640, 360))).save(screenshots / f"{prefix}_final.jpg")
     stop = result.limits.get("protective_stop") if result else None
@@ -89,7 +111,8 @@ def run_episode(env, task, level, seed, policy=None, screenshots=None, oracle_mo
             "score": result.score if result else 0.0, "progress": result.doneness if result else 0.0,
             "steps": env.step_count, "end": reason, "detail": detail,
             "protective_stop": stop, "failure": failure, "trace": diagnostics.trace if diagnostics else [],
-            "part_stats": diagnostics.parts if diagnostics else {}, "clutter_count": len(env.active_clutter)}
+            "part_stats": diagnostics.parts if diagnostics else {}, "clutter_count": len(env.active_clutter),
+            "protective_stop_enforced": env.enforce_safety_stop}
 
 
 def print_summary(rows):
@@ -117,7 +140,7 @@ def run_cell(cell, args):
         episodes = []
         for seed in args.seeds:
             pictures = args.screenshots if seed in (args.capture_seeds or [args.seeds[0]]) else None
-            row = run_episode(env, task, level, seed, policy, pictures, args.oracle_mode)
+            row = run_episode(env, task, level, seed, policy, pictures, args.oracle_mode, args.frame_stride)
             row.update(policy=args.policy or "oracle", knobs=list(knobs), oracle_mode=args.oracle_mode)
             episodes.append(row)
         return episodes
@@ -134,13 +157,13 @@ def main():
     parser.add_argument("--without", nargs="+", choices=stress.KNOBS, default=[],
                         help="disable selected knobs at the hard level")
     parser.add_argument("--ablate", action="store_true", help="add hard-minus-one-knob cells")
-    parser.add_argument("--oracle-mode", choices=("legacy", "open-release"), default="legacy",
-                        help="use a wider gripper aperture for insertion release")
+    parser.add_argument("--oracle-mode", choices=oracle.MODES, default="legacy")
     parser.add_argument("--policy", help="observation-only policy class as module:Class (default: oracle)")
     parser.add_argument("--weights", type=Path)
     parser.add_argument("--out", required=True, type=Path, help="new JSONL results file (never appended)")
     parser.add_argument("--screenshots", type=Path, help="save start, phase boundaries and final frames")
     parser.add_argument("--capture-seeds", nargs="+", type=int, help="snapshot these seeds instead of the first")
+    parser.add_argument("--frame-stride", type=int, help="save numbered clip frames every N simulation steps")
     args = parser.parse_args()
     if args.weights and not args.policy:
         parser.error("--weights needs --policy")
@@ -154,6 +177,8 @@ def main():
         parser.error("--ablate already disables each knob separately")
     if args.capture_seeds and (not args.screenshots or not set(args.capture_seeds) <= set(args.seeds)):
         parser.error("--capture-seeds must be a subset of --seeds and requires --screenshots")
+    if args.frame_stride is not None and (args.frame_stride < 1 or not args.screenshots):
+        parser.error("--frame-stride must be positive and requires --screenshots")
     os.environ.setdefault("RC_SAFETY_STOP", "enforce")
     _, defaults = load_curriculum()
     tasks = args.tasks or defaults

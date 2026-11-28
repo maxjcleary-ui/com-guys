@@ -96,6 +96,43 @@ changes only the insertion release and retreat aperture (0.28 → 0.55 on
 the engine's normalized gripper scale), leaving the default baseline
 available for comparison.
 
+### Collision-checked regrasp
+
+`--oracle-mode open-release-regrasp` keeps the wider release. For a standing
+or steeply leaning bolt it tries alternative side-grasp directions, lifts,
+sets the bolt down horizontally on the tabletop, and picks it up again from
+above. For all starts in this mode it checks the held bolt and arm on the
+way to the bore. The check samples joint-space segments in a copy of the
+live MuJoCo scene with the bolt rigidly held. It permits gripper–bolt
+contact and bolt–fixture contact on the final bore-entry segment. It's a
+geometric filter, not a simulation of friction, slip, tracking or contact
+forces: protective stops remain enabled. `planner_blocked` means no
+candidate passed IK and clearance, not that every possible route is blocked.
+
+Compare all three controllers on the same fresh seeds:
+
+```sh
+export RC_SAFETY_STOP=enforce OPENBLAS_NUM_THREADS=1
+for mode in legacy open-release open-release-regrasp; do
+  "$ENGINE/.venv/bin/python" -m heldout.curriculum.evaluate \
+    --tasks curriculum_screw_insert curriculum_medium_bolt_insert curriculum_screw_with_decoy \
+    --levels public mock hard --seeds $(seq 100 119) --workers 6 \
+    --oracle-mode "$mode" --out "heldout/out/fresh-$mode.jsonl"
+done
+```
+
+For a clip, add `--screenshots DIR --frame-stride 4` to a single-seed replay.
+The numbered frames in `DIR/TASK_LEVEL_sSEED/` can be encoded with
+`ffmpeg -framerate 5 -i DIR/TASK_LEVEL_sSEED/%04d.jpg -vf format=yuv420p clip.mp4`.
+
+On seeds 100–119 across the three insertion tasks, success was 69/180
+with legacy release, 115/180 with wider release, and 176/180 with wider
+release and collision-checked regrasp. Each controller ran with protective
+stops enforced. The four remaining failures were all hard starts: three
+side lifts were blocked after a pad contacted the fixture, and one
+bolt hung on a pad after set-down and never settled before the regrasp.
+The checked controller hit no protective stops in this sweep.
+
 ## What failed
 
 On ten paired seeds the legacy oracle succeeded on 10/10 hard lifts and
