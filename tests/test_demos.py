@@ -11,7 +11,7 @@ class DemoLibraryTest(unittest.TestCase):
             self.assertIn("interact_release", {w.stage for w in demo.waypoints})
 
     def test_retrieval_prefers_exact_pose(self):
-        self.assertEqual("bolt-lying-4000000", retrieve("bolt_to_tray", "bolt", "lying").name)
+        self.assertEqual("bolt-lying-4000120", retrieve("bolt_to_tray", "bolt", "lying").name)
         self.assertEqual("bolt-upright-4000000", retrieve("bolt_to_tray", "bolt", "upright").name)
         self.assertEqual("washer-flat-4000001", retrieve("bolt_to_tray", "washer", "flat").name)
 

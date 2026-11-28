@@ -10,14 +10,14 @@ import math
 import mujoco
 import numpy as np
 
-HOME_Q = np.array([-0.2055, -1.1091, 1.6007, -1.9708, -1.5708, 1.5708])
+HOME_Q = np.array([-2.932028, -1.278959, -2.076159, -1.365526, 1.570474, 0.615173307])
 DT = 0.05
 MAX_JOINT_DELTA = 0.05
 TABLE_Z = -0.187
 FLANGE_SPEED_CAP = 0.40  # m/s; the protective stop is at 0.6
 MAX_DQ_CHANGE = 0.01  # rad/step: 0.2 rad/s velocity change at 20 Hz
-J1_RANGE = (-2 * math.pi, 2 * math.pi)
-J3_RANGE = (math.radians(-160.0), math.radians(160.0))
+J1_RANGE = (HOME_Q[0] - math.radians(85.0), HOME_Q[0] + math.radians(85.0))
+J3_RANGE = (math.radians(-155.0), math.radians(-35.0))
 WRIST_FOVY = 61.1
 SIDE_FOVY = 54.9
 IMG_W, IMG_H = 640, 360
@@ -49,9 +49,8 @@ _XML = """
                     <body name="flange" quat="0.5 -0.5 -0.5 -0.5">
                       <body name="tool0" quat="0.5 0.5 0.5 0.5">
                         <site name="flange_pt" pos="0 0 0"/>
-                        <site name="gripperframe" pos="0 0 0.1314" xyaxes="0.382683 0.92388 0 -0.92388 0.382683 0"/>
-                        <site name="wrist_cam" pos="-0.055144 -0.096546 0.0649"
-                              xyaxes="0.92388 -0.382683 0 -0.353554 -0.853555 0.38268"/>
+                        <site name="gripperframe" pos="0 0 0.1314" xyaxes="0 -1 0 1 0 0"/>
+                        <site name="wrist_cam" pos="0.014 0.1103 0.0649" xyaxes="-1 0 0 0 0.92388 0.38268"/>
                       </body>
                     </body>
                   </body>
@@ -140,7 +139,10 @@ class Arm:
         err = np.concatenate([dp, rv])
         dq = J.T @ np.linalg.solve(J @ J.T + 1e-4 * np.eye(6), err)
         dq *= min(1.0, MAX_JOINT_DELTA / max(np.abs(dq).max(), 1e-9))
-        dq = np.clip(dq, self._last_dq - MAX_DQ_CHANGE, self._last_dq + MAX_DQ_CHANGE)
+        delta = dq - self._last_dq
+        change = np.max(np.abs(delta))
+        if change > MAX_DQ_CHANGE:
+            dq = self._last_dq + delta * (MAX_DQ_CHANGE / change)
         mujoco.mj_jacSite(self.model, self.data, self._jp, None, self._flange)
         speed = np.linalg.norm(self._jp @ dq) / DT
         dq *= min(1.0, FLANGE_SPEED_CAP / max(speed, 1e-9))
