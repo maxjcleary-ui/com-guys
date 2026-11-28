@@ -35,11 +35,12 @@ def key():
     return {"x-key": k}
 
 
-def edit(jpg: Path, prompt: str, seed: int) -> tuple[bytes, dict]:
+def edit(jpg: Path, prompt: str) -> tuple[bytes, dict]:
     body = {"prompt": prompt, "images": [base64.b64encode(jpg.read_bytes()).decode()],
-            "resolution": "match_input", "seed": seed}
+            "resolution": "match_input"}
     r = requests.post(f"{API}/flux-3-image", headers=key(), json=body, timeout=60)
-    r.raise_for_status()
+    if not r.ok:
+        raise RuntimeError(f"{jpg.name}: HTTP {r.status_code} {r.text[:500]}")
     sub = r.json()
     while True:
         time.sleep(1.0)
@@ -70,12 +71,11 @@ def main():
         for f in frames:
             label = f.stem.rsplit("_", 1)[0] + ".json"
             for k, style in enumerate(rng.sample(STYLES, a.per_image)):
-                seed = rng.randrange(2**31)
-                img, meta = edit(f, f"{style} {KEEP}", seed)
+                img, meta = edit(f, f"{style} {KEEP}")
                 out = a.dst / f"{f.stem}__bfl{k}.jpg"
                 out.write_bytes(img)
                 row = {"image": out.name, "source": f.name, "label": label, "prompt": f"{style} {KEEP}",
-                       "seed": seed, "model": "flux-3-image", **meta}
+                       "model": "flux-3-image", **meta}
                 idx.write(json.dumps(row) + "\n")
                 print(json.dumps(row), flush=True)
 
