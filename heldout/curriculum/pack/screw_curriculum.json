@@ -1,0 +1,49 @@
+{
+  "pack": "screw-curriculum",
+  "tasks": [
+    {
+      "task_id": "curriculum_screw_to_tray",
+      "kind": "tabletop",
+      "visibility": "public",
+      "description": "Pick a lying SimReady M16x50 fastener from the table and release it into the fixture tray.",
+      "instructions": ["Pick up the screw and put it in the tray.", "Place the screw in the tray."],
+      "parts": [{"id": "fastener", "part": "bolt_m16x50",
+                 "spawn": {"xy": [0.72, -0.24], "jitter": [0.02, 0.02], "yaw_jitter_deg": 15}}],
+      "goals": [{"part": "fastener", "seat": "tray"}],
+      "clutter": [{"part": "nut_m16"}, {"part": "washer_m20"}]
+    },
+    {
+      "task_id": "curriculum_screw_insert",
+      "kind": "tabletop",
+      "visibility": "public",
+      "description": "Seat the SimReady M16x50 screw shank-first in the matching fixture bore; no threading.",
+      "instructions": ["Insert the screw into the smallest round hole.", "Seat the screw in its matching hole."],
+      "parts": [{"id": "fastener", "part": "bolt_m16x50",
+                 "spawn": {"xy": [0.72, -0.24], "jitter": [0.02, 0.02], "yaw_jitter_deg": 15}}],
+      "goals": [{"part": "fastener", "seat": "bore_m16"}],
+      "clutter": [{"part": "nut_m16"}, {"part": "washer_m20"}]
+    },
+    {
+      "task_id": "curriculum_large_bolt_to_tray",
+      "kind": "tabletop",
+      "visibility": "public",
+      "description": "Bolt-only version of the public bolt/washer task; a lying M30x100 with a wider yaw range.",
+      "instructions": ["Pick up the bolt and put it in the tray.", "Set the bolt down in the tray."],
+      "parts": [{"id": "fastener", "part": "bolt_m30x100",
+                 "spawn": {"xy": [0.72, -0.24], "jitter": [0.04, 0.035], "yaw_jitter_deg": 40}}],
+      "goals": [{"part": "fastener", "seat": "tray"}],
+      "clutter": [{"part": "nut_m16"}, {"part": "nut_m20"}, {"part": "nut_m24"}]
+    },
+    {
+      "task_id": "curriculum_medium_bolt_insert",
+      "kind": "tabletop",
+      "visibility": "public",
+      "description": "A single-part variant of the public fixture task using the M24x70 and its matching bore.",
+      "instructions": ["Fit the bolt into the middle-sized round hole.", "Insert the bolt in its matching hole."],
+      "parts": [{"id": "fastener", "part": "bolt_m24x70",
+                 "spawn": {"xy": [0.72, -0.24], "jitter": [0.03, 0.03], "yaw_jitter_deg": 25}}],
+      "goals": [{"part": "fastener", "seat": "bore_m24"}],
+      "clutter": [{"part": "washer_m12"}, {"part": "washer_m16"}, {"part": "washer_m20"}]
+    }
+  ]
+}
