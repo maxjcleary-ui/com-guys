@@ -8,14 +8,23 @@ import numpy as np
 from rc_sdk.policy import Policy
 
 from .bolt_skill import BOLTS, bolt_target, bore_request, refine_bore
-from .fixture_skill import NUTS, POCKET_FLATS, fit_hex, nut_request, nut_target
+from .fixture_skill import NUTS, nut_request, nut_target
 from .grounding import LEAVE, SEAT, tray_requests
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
-from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit, wrist_patch
+from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit
+from .wrist import BLOCK_TOP, BOLT_SPAN, find_pocket, refine_bolt, refine_nut
 
 ZERO = np.zeros(6)
 UP = np.array([0., 0., 1.])
+# Wrist camera centre in the palm frame, and the palm tilt that points its optical axis straight down.
+WRIST_CAMERA = np.array([-.1103, .014, -.0665])
+CAMERA_TILT = np.deg2rad(-22.5)
+LEVEL_CAMERA = np.array([[np.cos(CAMERA_TILT), 0., np.sin(CAMERA_TILT)], [0., 1., 0.],
+                         [-np.sin(CAMERA_TILT), 0., np.cos(CAMERA_TILT)]])
+POCKET_FLATS = {24: .041, 30: .051, 36: .060}
+PUSH_HEIGHT = .165  # palm height while sweeping a standing nut over: closed fingertips 27 mm above the table
+INSERT_YAWS = np.deg2rad([90., 0., -90., 45., 135., -45., 180., -135., 60., 120., 30., 150., -30., -60., -120., -150.])
 FASTENERS = re.compile(r"\b(bolt|washer|nut)s?\b")
 TRAY_DESTINATION = re.compile(r"\b(?:in|into|to)\s+(?:the\s+)?tray\b")
 
@@ -68,7 +77,10 @@ class ModularPolicy(Policy):
         self.tray_pending = None
         self.tray_nut_size = None
         self.nut_plan = None
-        self.tipped = False
+        self.bolt_target = None
+        self.bore_refined = None
+        self.insert_options = []
+        self.topples = 0
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -150,18 +162,14 @@ class ModularPolicy(Policy):
         if target is None:
             return False
         center, yaw, pocket, pocket_yaw, size = target
-        _, home_rotation = self.motion.palm(self.commanded)
-        self.kind = "nut"
-        self.nut_plan = [center, yaw, pocket, pocket_yaw, size, home_rotation[:, 0]]
-        self._nut_waypoints()
-        view_orientation = overhead(np.array([1., 0., 0.]), home_rotation[:, 0])
-        self.waypoints["inspect"] = (pocket + .275 * UP, view_orientation)
-        return True
+        self.nut_plan = [np.array(center, dtype=float), float(yaw), np.array(pocket, dtype=float), float(pocket_yaw), size]
+        return self._plan_nut()
 
-    def _nut_waypoints(self):
-        center, yaw, pocket, pocket_yaw, size, reference = self.nut_plan
+    def _plan_nut(self):
+        center, yaw, pocket, pocket_yaw, size = self.nut_plan
+        _, home_rotation = self.motion.palm(HOME_Q)
         pick_axis = np.array([np.cos(yaw + np.pi / 2), np.sin(yaw + np.pi / 2), 0.])
-        orientation = overhead(pick_axis, reference)
+        orientation = overhead(pick_axis, home_rotation[:, 0])
         turn = (pocket_yaw - yaw + np.pi / 6) % (np.pi / 3) - np.pi / 6
         place_axis = np.array([np.cos(turn), np.sin(turn), 0.])
         place_axis = orientation[:, 0] * place_axis[0] + np.cross(UP, orientation[:, 0]) * place_axis[1]
@@ -170,82 +178,91 @@ class ModularPolicy(Policy):
         lift = grasp + .15 * UP
         transport = pocket + .265 * UP
         drop = pocket + (.129 + NUTS[size][1] / 2) * UP
-        self.waypoints.update({
+        self.kind = "nut"
+        self.waypoints = {
             "approach": (lift, orientation),
             "top_grasp": (grasp, orientation),
             "lift": (lift, orientation),
             "transport": (transport, place_orientation),
             "place_tray": (drop, place_orientation),
             "retreat": (transport, place_orientation),
-        })
+        }
+        return True
 
-    def _plan_tip_over(self, on_faces):
-        """A nut standing on a side flat: its axis is the jaw direction (jaws on its faces) or across it.
-        Plan a push at its top along that axis so it falls flat, then predict where it lands."""
-        self.tipped = True
+    def _look_down(self, point, height):
+        """Queue a move that puts the wrist camera straight above point, looking down. False if unreachable."""
+        _, home_rotation = self.motion.palm(HOME_Q)
+        for axis in ([1., 0., 0.], [0., 1., 0.], [0., -1., 0.], [-1., 0., 0.]):
+            orientation = overhead(np.array(axis), home_rotation[:, 0]) @ LEVEL_CAMERA
+            palm = np.r_[point[:2], point[2] + height] - orientation @ WRIST_CAMERA
+            moves = self._moves(palm, orientation, near=False)
+            if moves is not None:
+                return moves
+        return None
+
+    def _view_pocket(self):
+        moves = self._look_down(self.nut_plan[2], .26)
+        if moves is None:
+            return self._view_nut()
+        self._queue(moves, 8, "pocket_align", limit=12)
+
+    def _topple_nut(self, center, axis_yaw):
+        """Knock a nut that stands on one of its flats onto a face: sweep the closed fingers through it
+        along its own axis, starting on the side that pushes it away from the fixture."""
+        thickness = NUTS[self.nut_plan[4]][1]
+        direction = np.array([np.cos(axis_yaw), np.sin(axis_yaw), 0.])
+        if direction[:2] @ (center[:2] - self.nut_plan[2][:2]) < 0:
+            direction = -direction
+        _, home_rotation = self.motion.palm(HOME_Q)
+        self.gripper = 0.
+        for push in (direction, -direction):
+            orientation = overhead(np.cross(UP, push), home_rotation[:, 0])
+            start = np.r_[center[:2] - .070 * push[:2], TABLE_Z + PUSH_HEIGHT]
+            end = np.r_[center[:2] + .030 * push[:2], TABLE_Z + PUSH_HEIGHT]
+            q = self.commanded.copy()
+            moves = []
+            for point, near in ((start + .11 * UP, False), (start, True), (end, True), (end + .11 * UP, True)):
+                segment = self._moves(point, orientation, near=near, start_q=q)
+                if segment is None:
+                    moves = None
+                    break
+                q = q + np.sum([action["values"] for action in segment], axis=0)
+                moves.extend(segment)
+            if moves is not None:
+                self.nut_plan[0] = np.r_[center[:2] + .035 * push[:2], TABLE_Z + thickness / 2]
+                self._queue(moves, 4, "nut_toppled", limit=6)
+                return True
+        self.gripper = 1.
+        return False
+
+    def _view_bolt(self):
+        center, axis, _, _ = self.bolt_target
+        _, home_rotation = self.motion.palm(HOME_Q)
+        view = overhead(np.array([1., 0., 0.]), home_rotation[:, 0])
+        moves = None if axis[2] < -.45 else self._moves(np.r_[center[:2], TABLE_Z + .30], view, near=False)
+        if moves is None:
+            return self._waypoint("approach", "top_grasp", near=False, settle=6)
+        self._queue(moves, 8, "bolt_align", limit=12)
+
+    def _view_nut(self):
         center = self.nut_plan[0]
-        _, orientation = self.waypoints["top_grasp"]
-        push = np.r_[orientation[:2, 1 if on_faces else 0], 0.]
-        push /= np.linalg.norm(push)
-        if push[0] > 0:  # push toward the robot: keeps every joint origin well inside the x <= 0.95 plane
-            push = -push
-        start = np.r_[center[:2] - .045 * push[:2], TABLE_Z + .16]
-        end = start + .07 * push
-        self.waypoints.update({
-            "tip_above": (start + .10 * UP, orientation),
-            "tip_start": (start, orientation),
-            "tip_push": (end, orientation),
-            "tip_raise": (end + .14 * UP, orientation),
-        })
-        self.nut_plan[0] = center + .036 * push
-
-    def _align_pocket(self, observation):
-        """Wrist-camera refinement of the hex pocket's centre and flat yaw (detection only)."""
-        pocket, pocket_yaw, size = self.nut_plan[2], self.nut_plan[3], self.nut_plan[4]
-        half = 500 * POCKET_FLATS[size]
-        # Coarse pass over +-40 mm (the side-camera fixture estimate can be 3 cm off), then a fine pass
-        # on a patch re-centred on the coarse result.
-        # Coarse: inner outline only, each side scored on its own (shadow edges cannot win), prior-weighted.
-        # Fine: the whole outline plus the chamfer rim, for precision.
-        for search, span, sigma, apothems in ((40, 8, 20., (half,)), (8, 4, None, (half, half + 4))):
-            patch = wrist_patch(observation["images"]["wrist"], observation["proprio"], pocket, pocket[2])
-            if patch is None:
-                return
-            fit = fit_hex(patch, apothems, pocket_yaw, span, search, sigma, robust=sigma is not None)
-            if fit is None:
-                return
-            pocket = pocket + np.array([fit[0], fit[1], 0.])
-            pocket_yaw = fit[2]
-        self.nut_plan[2], self.nut_plan[3] = pocket, pocket_yaw
-        self._nut_waypoints()
-
-    def _refine_nut(self, observation):
-        """Wrist-camera refinement of the lying nut's centre and flat yaw just before the grasp."""
-        center, yaw, size = self.nut_plan[0], self.nut_plan[1], self.nut_plan[4]
-        flats, thickness, _ = NUTS[size]
-        top = np.r_[center[:2], TABLE_Z + thickness]
-        patch = wrist_patch(observation["images"]["wrist"], observation["proprio"], top, top[2])
-        if patch is None:
-            return
-        fit = fit_hex(patch, (500 * flats,), yaw, 30, 25)
-        if fit is not None:
-            # The hexagon repeats every 60 deg and the jaws every 180 deg: take the grasp yaw nearest the
-            # current approach orientation so the descent turns the wrist by 30 deg at most.
-            current = self.waypoints["approach"][1][:, 0]
-            heading = np.arctan2(current[1], current[0])
-            yaw = min(fit[2] + np.arange(3) * np.pi / 3,
-                      key=lambda value: abs((value + np.pi / 2 - heading + np.pi / 2) % np.pi - np.pi / 2))
-            self.nut_plan[0] = center + np.array([fit[0], fit[1], 0.])
-            self.nut_plan[1] = yaw
-            self.nut_plan[5] = current
-            self._nut_waypoints()
+        _, home_rotation = self.motion.palm(HOME_Q)
+        view = overhead(np.array([1., 0., 0.]), home_rotation[:, 0])
+        moves = self._moves(np.r_[center[:2], TABLE_Z + .30], view, near=False)
+        if moves is None:
+            return self._waypoint("approach", "top_grasp", near=False, settle=6)
+        self._queue(moves, 8, "nut_align", limit=12)
 
     def _configure_bolt_insertion(self):
         target = self.bolt_observed
         self.bolt_observed = None
         if target is None:
             return False
-        center, axis, bore, size = target
+        self.bolt_target = [np.array(target[0], dtype=float), np.array(target[1], dtype=float), target[2], target[3]]
+        return self._plan_bolt()
+
+    def _plan_bolt(self):
+        center, axis, bore, size = self.bolt_target
         _, length, head_height, _, _, mouth = BOLTS[size]
         _, current_orientation = self.motion.palm(self.commanded)
         along = axis if axis @ current_orientation[:, 0] >= 0 else -axis
@@ -274,18 +291,40 @@ class ModularPolicy(Policy):
         refined = refine_bore(observation["images"]["wrist"], observation["proprio"], bore, mouth)
         if refined is None:
             return False
-        for direction in ([0., 1., 0.], [1., 0., 0.], [0., -1., 0.]):
-            inward = np.array(direction)
+        self.bore_refined = refined
+        return self._plan_insertion()
+
+    def _plan_insertion(self):
+        """Every horizontal direction the gripper can come from to stand the bolt in its bore. The bore is
+        round, so the direction is free: keep each one whose hover and seated poses are reachable."""
+        _, _, tip_span, up, _ = self.bore_plan
+        refined = self.bore_refined
+        self.insert_options = []
+        # The fingers open sideways, level with anything already seated on the block. Prefer directions
+        # whose opening axis does not point at the pocket this episode's nut went into.
+        yaws = list(INSERT_YAWS)
+        if self.nut_plan is not None:
+            toward = unit(np.r_[self.nut_plan[2][:2] - refined[:2], 0.])
+            def sweeps(yaw):
+                # Opening axis pointing at the nut, or the palm (behind the fingers) hanging over it.
+                return (abs(-np.sin(yaw) * toward[0] + np.cos(yaw) * toward[1]) > .55
+                        or -(np.cos(yaw) * toward[0] + np.sin(yaw) * toward[1]) > .3)
+            yaws = [y for y in yaws if not sweeps(y)] + [y for y in yaws if sweeps(y)]
+        for yaw in yaws:
+            inward = np.array([np.cos(yaw), np.sin(yaw), 0.])
             orientation = np.column_stack((up, np.cross(inward, up), inward))
             point = refined - .127 * inward
             above = point + (tip_span + .105) * UP
             drop = point + (tip_span - .012) * UP
             q = self.motion.solve(self.commanded, above, orientation)
             if q is not None and self.motion.solve(q, drop, orientation) is not None:
-                self.waypoints.update(transport=(above, orientation), place_tray=(drop, orientation),
-                                      retreat=(above, orientation))
-                return True
-        return False
+                self.insert_options.append((above, drop, orientation))
+        if not self.insert_options:
+            return False
+        above, drop, orientation = self.insert_options[0]
+        self.waypoints.update(transport=(above, orientation), place_tray=(drop, orientation),
+                              retreat=(above, orientation))
+        return True
 
     def _grasped(self, observation):
         width = observation["proprio"]["gripper"]
@@ -295,22 +334,39 @@ class ModularPolicy(Policy):
         return .09 <= width <= {16: .23, 24: .31, 30: .37}[size]
 
     def _transport_bolt(self):
+        """Carry the held bolt to hover over its bore. Tries each reachable approach direction with a few
+        lift heights and routes, and takes the first whose whole path stays inside the limits."""
         start, pick_orientation = self.motion.palm(self.commanded)
-        above, place_orientation = self.waypoints["transport"]
-        height = max(start[2], above[2]) + .095
-        raised = np.r_[start[:2], height]
-        over_bore = np.r_[above[:2], height]
-        q = self.commanded.copy()
-        moves = []
-        for point, orientation in ((raised, pick_orientation), (raised, place_orientation),
-                                   (over_bore, place_orientation), (above, place_orientation)):
-            segment = self._moves(point, orientation, near=True, start_q=q)
-            if segment is None:
-                self.stage = "hold"
-                return
-            q += np.sum([action["values"] for action in segment], axis=0)
-            moves.extend(segment)
-        self._queue(moves, 8, "place_tray", limit=3)
+        for above, drop, place_orientation in self.insert_options:
+            for lift in (.095, .05, .14):
+                height = max(start[2], above[2]) + lift
+                raised = np.r_[start[:2], height]
+                over_bore = np.r_[above[:2], height]
+                routes = (
+                    ((raised, pick_orientation, True), (over_bore, place_orientation, False),
+                     (above, place_orientation, True)),
+                    ((raised, pick_orientation, True), (raised, place_orientation, True),
+                     (over_bore, place_orientation, True), (above, place_orientation, True)),
+                    ((raised, pick_orientation, True), (over_bore, pick_orientation, True),
+                     (over_bore, place_orientation, True), (above, place_orientation, True)),
+                )
+                for route in routes:
+                    q = self.commanded.copy()
+                    moves = []
+                    for point, orientation, near in route:
+                        segment = self._moves(point, orientation, near=near, start_q=q)
+                        if segment is None:
+                            moves = None
+                            break
+                        q = q + np.sum([action["values"] for action in segment], axis=0)
+                        moves.extend(segment)
+                    if moves is not None:
+                        self.waypoints.update(transport=(above, place_orientation),
+                                              place_tray=(drop, place_orientation),
+                                              retreat=(above, place_orientation))
+                        self._queue(moves, 8, "place_tray", limit=3)
+                        return
+        self.stage = "hold"
 
     def _advance(self, observation):
         finish = self._next_skill()
@@ -318,11 +374,13 @@ class ModularPolicy(Policy):
             instruction = observation["instruction"].casefold()
             size = nut_request(instruction)
             request = bore_request(instruction)
-            if request is not None:
-                self.bolt_observed = bolt_target(observation.get("images", {}), observation.get("goal", {}), request)
             requests = tray_requests(instruction)
+            nut_configured = size is not None and self._configure_nut(observation, size)
+            if request is not None:
+                self.bolt_observed = bolt_target(observation.get("images", {}), observation.get("goal", {}), request,
+                                                 exclude=self.nut_plan[0] if nut_configured else None)
             if size is not None:
-                configured = self._configure_nut(observation, size)
+                configured = nut_configured
             elif (len(requests) == 1 and requests[0] in (("bolt", None, None), ("washer", None, None))
                   and not LEAVE.search(instruction)):
                 configured = self._configure(observation)
@@ -335,13 +393,34 @@ class ModularPolicy(Policy):
                     self.tray_pending = [(None, None, None)]
             if not configured:
                 self.stage = self._next_skill()
-            elif self.nut_plan is not None:
-                self._waypoint("inspect", "pocket_align", near=False, settle=8)
+            elif size is not None and self.nut_plan is not None:
+                self._view_pocket()
             else:
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
         elif self.stage == "pocket_align":
-            self._align_pocket(observation)
-            self._waypoint("approach", "top_grasp", near=False, settle=6)
+            size = self.nut_plan[4]
+            found = find_pocket(observation["images"]["wrist"], observation["proprio"], self.nut_plan[2],
+                                POCKET_FLATS[size], self.nut_plan[3])
+            if found is not None:
+                self.nut_plan[2] = np.r_[found[0], BLOCK_TOP]
+            self._view_nut()
+        elif self.stage == "nut_align":
+            flats, thickness, _ = NUTS[self.nut_plan[4]]
+            found = refine_nut(observation["images"]["wrist"], observation["proprio"], self.nut_plan[0],
+                               flats, thickness)
+            if found is not None and found[2] == "lying":
+                self.nut_plan[0], self.nut_plan[1] = found[0], found[1]
+            elif found is not None and self.topples < 2:
+                self.topples += 1
+                if self._topple_nut(found[0], found[1]):
+                    return
+            if not self._plan_nut():
+                self.stage = self._next_skill()
+            else:
+                self._waypoint("approach", "top_grasp", near=False, settle=6)
+        elif self.stage == "nut_toppled":
+            self.gripper = 1.
+            self._view_nut()
         elif self.stage == "tray_start":
             target = tray_target(observation["images"], observation["goal"], self.tray_pending)
             if target is None:
@@ -362,6 +441,16 @@ class ModularPolicy(Policy):
                 self.stage = self._next_skill()
         elif self.stage == "bore_align":
             if self._align_bore(observation):
+                self._view_bolt()
+            else:
+                self.stage = self._next_skill()
+        elif self.stage == "bolt_align":
+            size = self.bolt_target[3]
+            found = refine_bolt(observation["images"]["wrist"], observation["proprio"], self.bolt_target[0],
+                                BOLTS[size][3])
+            if found is not None and abs(found[2] - BOLT_SPAN[size] - 3.) < 10.:
+                self.bolt_target[0], self.bolt_target[1] = found[0], found[1]
+            if self._plan_bolt() and self._plan_insertion():
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
             else:
                 self.stage = self._next_skill()
@@ -380,22 +469,13 @@ class ModularPolicy(Policy):
                 if refined is not None:
                     self.waypoints["top_grasp"] = (refined, orientation)
                     self.waypoints["lift"] = (refined + .15 * UP, orientation)
-            elif self.kind == "nut" and self.nut_plan is not None:
-                self._refine_nut(observation)
             self.attempts += 1
             self._waypoint("top_grasp", "close", near=True, settle=10)
         elif self.stage == "close":
             self.gripper = 0.
             self._queue([], 20, "grasp_check", limit=4)
         elif self.stage == "grasp_check":
-            if (self.kind == "nut" and self.nut_plan is not None and not self.tipped
-                    and self._grasped(observation) and not .30 <= observation["proprio"]["gripper"] <= .38):
-                # A lying nut refined to its flats closes at ~0.357. Narrower: the jaws are on the faces of a
-                # nut standing on a side flat; wider: across that standing nut's corners (axis across the jaws).
-                self._plan_tip_over(observation["proprio"]["gripper"] < .30)
-                self.gripper = 1.
-                self._waypoint("lift", "tip_above", near=True, settle=8)
-            elif not self._grasped(observation):
+            if not self._grasped(observation):
                 self.gripper = 1.
                 retry = self.kind == "washer" and self.attempts < 2
                 self._waypoint("lift", "top_grasp" if retry else finish, near=True, settle=8)
@@ -403,19 +483,6 @@ class ModularPolicy(Policy):
                 self._waypoint("extract", "extracted", near=True, settle=8)
             else:
                 self._waypoint("lift", "lift_check", near=True, settle=8)
-        elif self.stage in ("tip_above", "tip_start", "tip_push", "tip_raise"):
-            following = {"tip_above": "tip_close", "tip_start": "tip_push", "tip_push": "tip_raise",
-                         "tip_raise": "tip_regrasp"}[self.stage]
-            self._waypoint(self.stage, following, near=True, settle=4)
-        elif self.stage == "tip_close":
-            self.gripper = 0.
-            self._queue([], 16, "tip_start", limit=4)
-        elif self.stage == "tip_regrasp":
-            self.gripper = 1.
-            self._queue([], 16, "tip_reapproach", limit=4)
-        elif self.stage == "tip_reapproach":
-            self._nut_waypoints()
-            self._waypoint("approach", "top_grasp", near=False, settle=6)
         elif self.stage == "extracted":
             if not self._grasped(observation):
                 self.gripper = 1.

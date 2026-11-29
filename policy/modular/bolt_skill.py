@@ -106,7 +106,7 @@ def fit_bolt(cameras, masks, right, size, fixture):
     return max(candidates, key=lambda value: value[0], default=None)
 
 
-def bolt_target(images, goal, request):
+def bolt_target(images, goal, request, exclude=None):
     cameras = [Camera(*args) for args in CAMERAS]
     if any(cam.name not in images or cam.name not in goal for cam in cameras):
         return None
@@ -132,10 +132,16 @@ def bolt_target(images, goal, request):
         goal_masks.append(foreground(b, a, min_area=7))
     fits = []
     for right in masks[1]:
+        if exclude is not None:
+            # A nut that also moves in the goal picture is not a bolt.
+            x, y, w, h = cv2.boundingRect(right.mask)
+            seen = cameras[1].unproject(right.offset + [x + w / 2, y + h / 2], TABLE_Z + .012)
+            if np.linalg.norm(seen - exclude[:2]) < .04:
+                continue
         options = [(m, fit_bolt(cameras, masks, right, m, fixture)) for m in BOLTS]
         ranked = sorted(((fit[0], m, fit[1], fit[2]) for m, fit in options if fit is not None),
                         key=lambda item: item[0], reverse=True)
-        if ranked and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] > .045):
+        if ranked and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] > .03):
             fits.append(ranked[0])
     if not fits:
         return None
@@ -153,6 +159,9 @@ def bolt_target(images, goal, request):
         metric = min(fits, key=lambda value: np.linalg.norm(value[2][:2] - tray))[1]
         if metric_goal is not None and metric_goal != metric:
             return None
+    elif metric_goal is None and request <= 0 and len({f[1] for f in fits}) == 1:
+        # Only the bolt that moves differs from the goal picture, so a single fitted bolt is the one asked for.
+        metric = fits[0][1]
     else:
         metric = metric_goal
     matches = [f for f in fits if f[1] == metric]
