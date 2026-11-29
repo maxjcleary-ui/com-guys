@@ -13,9 +13,16 @@ from .grounding import LEAVE, SEAT, tray_requests
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
 from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit
+from .wrist import BLOCK_TOP, find_pocket, refine_nut
 
 ZERO = np.zeros(6)
 UP = np.array([0., 0., 1.])
+# Wrist camera centre in the palm frame, and the palm tilt that points its optical axis straight down.
+WRIST_CAMERA = np.array([-.1103, .014, -.0665])
+CAMERA_TILT = np.deg2rad(-22.5)
+LEVEL_CAMERA = np.array([[np.cos(CAMERA_TILT), 0., np.sin(CAMERA_TILT)], [0., 1., 0.],
+                         [-np.sin(CAMERA_TILT), 0., np.cos(CAMERA_TILT)]])
+POCKET_FLATS = {24: .041, 30: .051, 36: .060}
 FASTENERS = re.compile(r"\b(bolt|washer|nut)s?\b")
 TRAY_DESTINATION = re.compile(r"\b(?:in|into|to)\s+(?:the\s+)?tray\b")
 
@@ -67,6 +74,7 @@ class ModularPolicy(Policy):
         self.bore_plan = None
         self.tray_pending = None
         self.tray_nut_size = None
+        self.nut_plan = None
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -148,7 +156,12 @@ class ModularPolicy(Policy):
         if target is None:
             return False
         center, yaw, pocket, pocket_yaw, size = target
-        _, home_rotation = self.motion.palm(self.commanded)
+        self.nut_plan = [np.array(center, dtype=float), float(yaw), np.array(pocket, dtype=float), float(pocket_yaw), size]
+        return self._plan_nut()
+
+    def _plan_nut(self):
+        center, yaw, pocket, pocket_yaw, size = self.nut_plan
+        _, home_rotation = self.motion.palm(HOME_Q)
         pick_axis = np.array([np.cos(yaw + np.pi / 2), np.sin(yaw + np.pi / 2), 0.])
         orientation = overhead(pick_axis, home_rotation[:, 0])
         turn = (pocket_yaw - yaw + np.pi / 6) % (np.pi / 3) - np.pi / 6
@@ -169,6 +182,32 @@ class ModularPolicy(Policy):
             "retreat": (transport, place_orientation),
         }
         return True
+
+    def _look_down(self, point, height):
+        """Queue a move that puts the wrist camera straight above point, looking down. False if unreachable."""
+        _, home_rotation = self.motion.palm(HOME_Q)
+        for axis in ([1., 0., 0.], [0., 1., 0.], [0., -1., 0.], [-1., 0., 0.]):
+            orientation = overhead(np.array(axis), home_rotation[:, 0]) @ LEVEL_CAMERA
+            palm = np.r_[point[:2], point[2] + height] - orientation @ WRIST_CAMERA
+            moves = self._moves(palm, orientation, near=False)
+            if moves is not None:
+                return moves
+        return None
+
+    def _view_pocket(self):
+        moves = self._look_down(self.nut_plan[2], .26)
+        if moves is None:
+            return self._view_nut()
+        self._queue(moves, 8, "pocket_align", limit=12)
+
+    def _view_nut(self):
+        center = self.nut_plan[0]
+        _, home_rotation = self.motion.palm(HOME_Q)
+        view = overhead(np.array([1., 0., 0.]), home_rotation[:, 0])
+        moves = self._moves(np.r_[center[:2], TABLE_Z + .30], view, near=False)
+        if moves is None:
+            return self._waypoint("approach", "top_grasp", near=False, settle=6)
+        self._queue(moves, 8, "nut_align", limit=12)
 
     def _configure_bolt_insertion(self):
         target = self.bolt_observed
@@ -264,6 +303,25 @@ class ModularPolicy(Policy):
                 if not SEAT.search(instruction) and not LEAVE.search(instruction):
                     self.tray_pending = [(None, None, None)]
             if not configured:
+                self.stage = self._next_skill()
+            elif size is not None and self.nut_plan is not None:
+                self._view_pocket()
+            else:
+                self._waypoint("approach", "top_grasp", near=False, settle=6)
+        elif self.stage == "pocket_align":
+            size = self.nut_plan[4]
+            found = find_pocket(observation["images"]["wrist"], observation["proprio"], self.nut_plan[2],
+                                POCKET_FLATS[size], self.nut_plan[3])
+            if found is not None:
+                self.nut_plan[2] = np.r_[found[0], BLOCK_TOP]
+            self._view_nut()
+        elif self.stage == "nut_align":
+            flats, thickness, _ = NUTS[self.nut_plan[4]]
+            found = refine_nut(observation["images"]["wrist"], observation["proprio"], self.nut_plan[0],
+                               flats, thickness)
+            if found is not None and found[2] == "lying":
+                self.nut_plan[0], self.nut_plan[1] = found[0], found[1]
+            if not self._plan_nut():
                 self.stage = self._next_skill()
             else:
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
