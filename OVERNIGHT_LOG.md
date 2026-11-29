@@ -129,3 +129,19 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
   Hidden tasks (near 0) likely fail the same way.
 - Next (09:14 slot): perception robust to render differences (relative/adaptive colour thresholds, checked on
   colour-jittered dev images), and never hold on a perception miss (retry relaxed, else nominal fixture prior).
+
+## 08:26 run #295 scored: 14.01 (new best)
+
+- 48ba098: bolt_to_tray 99.82 (4/4); bolt_and_nut_to_fixture 4.06 (0/4: 7.5 / 0 / 8.74 / 0); hidden 0.77 / 0.96 / 0 / 3.75.
+- The judged POLICY LOG (stage prints) shows why fixture fails when judged:
+  - 2/4 reps: `step=0 approach->hold kind=None nut=no bolt=no`: step-0 perception found nothing; arm frozen.
+  - 1/4: nut seated, `bolt=no`, then hold.
+  - 1/4: nut seated, bolt grasped/carried/released, missed the bore.
+  Local runs almost never freeze at step 0, so judged scenes (wider tints/lighting/room + one "eval"-profile rep) break
+  perception, most likely `vision.fixture_blob`'s fixed colour seed and `localize_fixture`'s .73 cut-off.
+  This is the biggest lever for the fixture and hidden tasks.
+- Check warning: unguarded `rc_engine` import in tools/debug_fixture.py (not loaded by the policy; to guard).
+- Assigned: tray-robust -> exp/perception-robust (adaptive fixture colour, relaxed second pass, retry instead of
+  hold, tint/brightness perturbation test on saved step-0 views); hidden-gen -> no step-0 hold paths.
+- aa0da31 test split (partial): bolt_to_tray 8/8 mean 98.7; fixture 100-103 = 7.5 / 76.8 / 78.5 / 7.5; 0 stops.
+- Who moved submit/overnight-0814 and submitted #295: no session has answered yet.
