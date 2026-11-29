@@ -17,7 +17,7 @@ This file is the plan of record. Every session reads it first; the orchestrator 
 Run #212 (0.00) was `submit/mt3-v1`, a different policy; it never stopped on a limit (all reps MISSED at 1200
 steps). Do not submit anything that has not passed the local check below.
 
-## Baseline (075cfdd = submit/modular-v1.2, judged 12.77)
+## Baseline: now overnight/modular-v2 @44fada0 (run #227). Previous: 075cfdd = submit/modular-v1.2, judged 12.77
 
 Local, new pack, bolt_to_tray seeds 0-7: 6/8 (fails: seed 0 bolt leaning on fixture, seed 6 bolt standing).
 Given harness (`rc_runner.practice --judged`), dev seeds: bolt_to_tray 6/8, points 0, 100.2, 101.6, 97.6, 101.9,

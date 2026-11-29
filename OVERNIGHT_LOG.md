@@ -15,3 +15,16 @@ Local checks: in-process `tools/eval_modular.py` against the a4979fc pack engine
   side cameras (seed 0: the fixture hides it from the left camera), so the policy holds still for 1200 steps.
 
 Next: resubmit 075cfdd as the verified baseline; then handle upright bolts.
+
+## 02:48 slot: not ours (run #227 by the parallel session)
+
+- At 02:43 another session (owner's GitHub account, branch `overnight/modular-v2`, commit 44fada0) submitted run #227.
+  Its commit message: bolt_and_nut_to_fixture 20/24 locally (mean 65.1, was 16/24), bolt_to_tray 12/16, 0 stops.
+  I did not submit 075cfdd: the slot was used and 44fada0 supersedes it.
+- Baseline 075cfdd, given harness, test seeds 100-107 (partial): bolt_to_tray 5/8 (fails 100, 102, 104);
+  bolt_and_nut_to_fixture 1/6 so far (104: 79.7). 0 protective stops.
+- Coordination message to that session was held (different permission mode), so: one submitter rule. At each
+  slot, submit only if the team has not already submitted in it.
+- All four exp/ sessions told to rebase onto overnight/modular-v2 @44fada0, now the baseline.
+
+Next: read #227's score (~03:00); compare session reports at 03:33; next slot ~03:43.
