@@ -67,3 +67,16 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
   0/4 has ~6% chance; the eval rep makes it likelier. Lever: raise local robustness, not chase a reproduction.
 - fixture-align 164bd28 (on 53f0a64): grip pad edge 4 mm clear of the bolt head (grasp_check width now 0.255),
   tip released 30 mm into the bore, 8-arc bore-wall fit (bore centre within 0.4 mm). Test-split run pending.
+
+## 07:53 submission audit (user asked)
+
+- Submissions made by this orchestrator so far: **none**.
+  - 02:48 tick: slot already used by run #227 (02:43, parallel session).
+  - 03:46 tick: fired ~3.5 h late (the Mac slept/stalled 02:55-07:10).
+  - 07:17: candidate 2fc9024 typed into the form; before Submit, run #279 (07:14, parallel session) had taken the slot.
+- Team runs tonight: #212 01:43 mt3-v1 0.00; #227 02:43 44fada0 13.16; #279 07:14 d9bf6d1 13.16 (both by the parallel session).
+- Next slot 08:14. Submission tick at 08:16.
+- Measurement bug found: from ~02:20 my engine on port 8090 never bound (address in use by an older engine started from
+  reality-check-practice/). My 8090 numbers (075cfdd test split, 2fc9024 recheck, 53f0a64 test split) came from that
+  engine and are discarded. My engine now runs on 8097. Seed 102 on 53f0a64 there: success, 96.2 (matches tray-robust).
+  Clean 53f0a64 test-split rerun in progress: /private/tmp/claude-501/dbg/m0814_clean.err.
