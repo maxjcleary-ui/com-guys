@@ -80,7 +80,8 @@ def tray_target(images, goal, requests, exclude=frozenset()):
                 candidates.append((bolt, size))
             else:
                 # Not lying: one standing or leaning bolt of the requested (or any single) size.
-                sizes = [requested_size] if requested_size in BOLTS else list(BOLTS)
+                # Requested size first, else the tray's usual M30 down to the M16: the first that fits wins.
+                sizes = [requested_size] if requested_size in BOLTS else sorted(BOLTS, reverse=True)
                 for size in sizes:
                     bolt = upright_bolt(cameras, current, goals, fixture, None, size)
                     if bolt is not None:
