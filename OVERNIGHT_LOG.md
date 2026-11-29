@@ -145,3 +145,13 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
   hold, tint/brightness perturbation test on saved step-0 views); hidden-gen -> no step-0 hold paths.
 - aa0da31 test split (partial): bolt_to_tray 8/8 mean 98.7; fixture 100-103 = 7.5 / 76.8 / 78.5 / 7.5; 0 stops.
 - Who moved submit/overnight-0814 and submitted #295: no session has answered yet.
+
+## 08:35 provisional 09:14 candidate: submit/overnight-0914 = d5a44f1
+
+- = 48ba098 (#295, 14.01) + hidden-gen-4 nut freeze fixes (6624bc5 nut-to-pocket uses text/own size without a goal
+  vote; 8b445f4 a nut matching several size templates keeps its best fit). Clean merge.
+- hidden-gen, given harness, judgedenv, test 100-107 on 311f403 (164bd28 + these): tray 8/8 98.7, fixture 6/8 59.6,
+  79.1 total, 0 stops = identical public result, so no regression. Held-out tune nut-to-tray 0/2 -> 1/2.
+- fixture-align: held-out bolt-to-bore (M24) 164bd28 7/8 (75.9) vs 53f0a64 0/6, already in #295.
+- My checks on d5a44f1: tools/test_modular.py 9/9 OK, selftest ALL PASS, seed 102 tray 96.2 + fixture 78.5, 0 clamps.
+- Replaced at 09:00 only by a verified render-robust perception / never-hold change from fixture-align.
