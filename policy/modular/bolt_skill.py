@@ -8,6 +8,7 @@ from scipy.optimize import minimize
 
 from .fixture_skill import foreground, goal_nut_size
 from .motion import TABLE_Z
+from .vision import matched
 from .vision import CAMERAS, Camera, Template, cylinder, decode, localize_fixture, wrist_patch, yaw_matrix
 
 BOLTS = {
@@ -39,6 +40,7 @@ def bore_request(instruction):
 
 
 def bolt_contours(current, goal):
+    current = matched(current, goal)
     gray = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY).astype(np.int16)
     background = cv2.cvtColor(goal, cv2.COLOR_BGR2GRAY).astype(np.int16)
     mask = ((gray - background > 8) & (current.max(axis=2) - current.min(axis=2) < 48) & (gray > 50))
