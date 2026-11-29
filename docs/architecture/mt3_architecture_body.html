@@ -1,0 +1,120 @@
+<div id="root"></div>
+<script type="text/jsx">
+const groups = [
+  { id: "observe", label: "1. Observe" },
+  { id: "understand", label: "2. Understand" },
+  { id: "plan", label: "3. Plan" },
+  { id: "control", label: "4. Control and verify" },
+];
+const nodes = [
+  {
+    id: "obs", group: "observe", title: "Episode observation",
+    sub: "instruction + 3 RGB views + proprioception",
+    detail: "Each control call receives the task text, live and goal images from left, right, and wrist cameras, joint positions, gripper opening, episode ID, and step."
+  },
+  {
+    id: "language", group: "understand", title: "Goal interpreter",
+    sub: "deterministic language parser",
+    detail: "policy/goals.py turns mentions of bolt, nut, washer, tray, hole, and hex pocket into an ordered placement plan. Language chooses the skill family; it does not generate motion."
+  },
+  {
+    id: "side", group: "understand", title: "Side-view localisation",
+    sub: "RGB differencing + two-view geometry",
+    detail: "Left and right RGB views are compared with their goal images. Bright low-saturation metal regions are paired across calibrated rays to locate the source part without depth."
+  },
+  {
+    id: "fixture", group: "understand", title: "Fixture pose fit",
+    sub: "silhouette IoU across cameras",
+    detail: "policy/fixture_perception.py fits the known fixture geometry to blue silhouettes from the left, right, and wrist views. The fitted x, y, and yaw define tray, bore, and hex-pocket coordinates."
+  },
+  {
+    id: "wrist", group: "understand", title: "Wrist close-up",
+    sub: "shape, pose, and grasp axis",
+    detail: "The arm first places the wrist camera above the detected part. Classical image segmentation estimates its centre, long axis, and pose such as upright, lying, or flat."
+  },
+  {
+    id: "demo", group: "plan", title: "MT3 demo retrieval",
+    sub: "task + part kind + pose",
+    detail: "policy/demos.py selects the highest-scoring matching trajectory template from a small library of successful simulator episodes. Templates contain source-relative and target-relative waypoints."
+  },
+  {
+    id: "transfer", group: "plan", title: "Object-relative transfer",
+    sub: "re-anchor waypoints to this scene",
+    detail: "The retrieved trajectory is translated to the detected part and destination. Grasp and placement orientations are rotated to match the detected part and fixture axes."
+  },
+  {
+    id: "ik", group: "control", title: "UR12e motion controller",
+    sub: "damped least-squares IK at 20 Hz",
+    detail: "policy/kin.py converts each palm target into six joint deltas using forward kinematics, Jacobians, and damped least-squares inverse kinematics."
+  },
+  {
+    id: "safety", group: "control", title: "Safety and recovery",
+    sub: "limits, tracking checks, grasp checks",
+    detail: "Every move is capped by joint delta, acceleration, flange speed, joint ranges, workspace bounds, and finger clearance. Tracking gaps, empty grasps, or slips trigger a safe vertical retreat, then retry or hold."
+  },
+  {
+    id: "action", group: "control", title: "Action chunk",
+    sub: "up to 4 joint-delta actions",
+    detail: "The policy returns at most four 50 ms joint-delta actions plus an absolute gripper command. Sensitive washer descent is forced to one observed step at a time."
+  },
+  {
+    id: "robot", group: "control", title: "Simulator or robot",
+    sub: "movement produces the next observation",
+    detail: "The environment executes the chunk and returns measured joint and gripper state plus fresh RGB images. The feedback loop continues until done, lost, blocked, or safely aborted."
+  },
+];
+const edges = [
+  { from: "obs", to: "language", label: "task text" },
+  { from: "obs", to: "side", label: "left + right RGB" },
+  { from: "obs", to: "fixture", label: "live + goal RGB" },
+  { from: "side", to: "wrist", label: "source position" },
+  { from: "fixture", to: "transfer", label: "destination frame" },
+  { from: "language", to: "demo", label: "skill family" },
+  { from: "wrist", to: "demo", label: "part + pose" },
+  { from: "demo", to: "transfer", label: "waypoint template" },
+  { from: "transfer", to: "ik", label: "palm targets" },
+  { from: "ik", to: "safety", label: "candidate joint deltas" },
+  { from: "safety", to: "action", label: "safe commands" },
+  { from: "action", to: "robot", label: "execute" },
+  { from: "robot", to: "obs", label: "RGB + proprioceptive feedback", dim: true },
+];
+
+function System() {
+  const [picked, setPicked] = useState(null);
+  const [zoom, setZoom] = useState(1);
+  const node = nodes.find((n) => n.id === picked);
+  return (
+    <PageLayout
+      title="Reality Check MT3 v1 architecture"
+      subtitle="A visual map of the current submit/mt3-v1 policy. Select any block for implementation details."
+      themeToggle
+    >
+      <div className="flex flex-col gap-4">
+        <BannerCard variant="info" title="What MT3 v1 actually is">
+          A deterministic RGB-only retrieval-and-transfer controller. It uses no learned model at runtime: perception is OpenCV geometry, planning retrieves verified demonstration waypoints, and control is constrained inverse kinematics.
+        </BannerCard>
+        <div className="flex justify-end">
+          <ZoomControls value={zoom} onValueChange={setZoom} />
+        </div>
+        <ZoomArea zoom={zoom}>
+          <Diagram
+            groups={groups}
+            nodes={nodes.map((n) => ({ ...n, selected: n.id === picked }))}
+            edges={edges}
+            onNodeClick={setPicked}
+          />
+        </ZoomArea>
+        {node ? (
+          <BannerCard variant="info" title={node.title}>{node.detail}</BannerCard>
+        ) : (
+          <Text size={12} className="text-secondary">Select a block for details.</Text>
+        )}
+        <Footnote>
+          Source: maxjcleary-ui/com-guys, branch submit/mt3-v1 at commit 4f0d5d4. Runtime entry point: policy.baseline:BaselinePolicy.
+        </Footnote>
+      </div>
+    </PageLayout>
+  );
+}
+render(<System />);
+</script>
