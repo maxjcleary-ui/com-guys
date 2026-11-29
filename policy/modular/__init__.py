@@ -13,7 +13,7 @@ from .grounding import LEAVE, SEAT, STACK, TRAY, excluded_kinds, fixture_request
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
 from .upright import refine_standing, stand_grip, upright_bolt
-from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit
+from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, retry_balanced, unit
 from .wrist import BLOCK_TOP, BOLT_SPAN, find_bore_arcs, find_pocket, refine_bolt, refine_nut
 
 ZERO = np.zeros(6)
@@ -215,7 +215,7 @@ class ModularPolicy(Policy):
         return "tray_start" if self.tray_pending else "hold"
 
     def _configure_nut(self, observation, size):
-        target = nut_target(observation.get("images", {}), observation.get("goal", {}), size)
+        target = retry_balanced(nut_target, observation.get("images", {}), observation.get("goal", {}), size)
         if target is None:
             return False
         center, yaw, pocket, pocket_yaw, size = target
