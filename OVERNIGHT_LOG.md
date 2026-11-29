@@ -93,3 +93,13 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
     (nut fixes). Selftest ALL PASS (judgedenv). Test-split run on my own engine 8097: /private/tmp/claude-501/dbg/m0914_test.err.
 - Found: my port-8090 runs since 02:20 hit a different engine (started from reality-check-practice, already on 8090);
   my own restart could not bind. Numbers from 8090 are from that engine. From now on engine 8097 (mine).
+
+## 08:00 candidate for the 08:14 slot: submit/overnight-0814 = 48ba098
+
+- = fixture-align 7b969fc (= 164bd28 + per-stage stdout log) + try/except around the log call. 164bd28 = merge/0814
+  53f0a64 (tray-robust standing/leaning bolts + hidden-gen grounding) + bolt-to-bore grip/release/bore-fit fixes.
+- fixture-align, given harness, judgedenv, test 100-107: bolt_to_tray 8/8 (98.67), bolt_and_nut 6/8 (59.59), local total
+  79.13, 0 stops. Baseline 44fada0 same split: tray 5/8 (62.42), fixture 6/8 (58.59).
+- My check (own engine 8098, judgedenv): seed 101 tray 103.1, fixture 76.8, 0 clamps, 0 safety notices; selftest ALL PASS.
+- Why: tray robustness (+36 pts on tray locally), hidden-task grounding (held-out TEST 4/10 vs baseline ~1/10),
+  and the stage log shows where each judged fixture rep stops (local fixture ~60-75% vs judged 0/4).
