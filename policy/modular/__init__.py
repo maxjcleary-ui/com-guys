@@ -894,7 +894,15 @@ class ModularPolicy(Policy):
             else:
                 self.stage = "hold"
         elif self.stage == "nut_start":
+            # After the bolt the wrist is wound differently from a fresh start; going home first keeps the nut's
+            # looks and moves the same as on the public task (a direct swing hit the 0.6 m/s flange stop).
             self.nut_deferred = False
+            moves = self.motion.line(self.commanded, HOME_Q, self.gripper, near=False)
+            if moves is not None:
+                self._queue(moves, 6, "nut_home", limit=12)
+            else:
+                self._view_pocket()
+        elif self.stage == "nut_home":
             self._view_pocket()
         elif self.stage == "washer_hole_align":
             hole, size = self.washer_hole
