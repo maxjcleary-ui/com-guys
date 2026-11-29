@@ -211,3 +211,50 @@ def find_pocket(image, proprio, guess, across_flats, normal_yaw, reach=32):
     if peak < 8.:
         return None
     return np.array(guess[:2]) + (np.array([x, y]) - reach) * .001, float(yaw), float(peak)
+
+
+# Overall length (tip to head top, mm) of each kit bolt, for telling them apart from above.
+BOLT_SPAN = {16: 60., 24: 85., 30: 118.7}
+
+
+def refine_bolt(image, proprio, guess, flats, reach=45):
+    """A bolt lying near guess: (midpoint xyz, unit axis pointing at the head, overall length in mm), or None.
+    Works on the bright silhouette in a top-down patch at the height of the bolt's axis."""
+    plane = TABLE_Z + .5 * flats
+    half = reach + 75
+    patch, valid = rectify(image, proprio, np.r_[guess[:2], plane], plane, half)
+    if patch is None:
+        return None
+    mask, _ = bright_mask(patch)
+    mask &= valid.astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    best = None
+    for index in range(1, count):
+        if not 350 < stats[index, cv2.CC_STAT_AREA] < 6500:
+            continue
+        distance = np.linalg.norm(centroids[index] - half)
+        if distance <= reach and (best is None or distance < best[0]):
+            best = (distance, index)
+    if best is None:
+        return None
+    ys, xs = np.nonzero(labels == best[1])
+    points = np.column_stack((xs, ys)).astype(np.float64)
+    mean = points.mean(axis=0)
+    _, vectors = np.linalg.eigh(np.cov((points - mean).T))
+    along = vectors[:, 1]
+    t = (points - mean) @ along
+    s = (points - mean) @ vectors[:, 0]
+    low, high = np.percentile(t, .5), np.percentile(t, 99.5)
+    span = high - low
+    width = np.percentile(s, 97) - np.percentile(s, 3)
+    if span < 40 or span / max(width, 1.) < 1.6:
+        return None
+    # The head is the wider end.
+    tail = np.ptp(s[t < low + .22 * span])
+    head = np.ptp(s[t > high - .22 * span])
+    if tail > head:
+        along, low, high = -along, -high, -low
+    middle = mean + along * .5 * (low + high)
+    xyz = np.r_[np.array(guess[:2]) + (middle - half) * .001, TABLE_Z + .45 * flats]
+    return xyz, np.r_[along, 0.], float(span)

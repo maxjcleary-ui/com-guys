@@ -13,7 +13,7 @@ from .grounding import LEAVE, SEAT, tray_requests
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
 from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit
-from .wrist import BLOCK_TOP, find_pocket, refine_nut
+from .wrist import BLOCK_TOP, BOLT_SPAN, find_pocket, refine_bolt, refine_nut
 
 ZERO = np.zeros(6)
 UP = np.array([0., 0., 1.])
@@ -23,6 +23,7 @@ CAMERA_TILT = np.deg2rad(-22.5)
 LEVEL_CAMERA = np.array([[np.cos(CAMERA_TILT), 0., np.sin(CAMERA_TILT)], [0., 1., 0.],
                          [-np.sin(CAMERA_TILT), 0., np.cos(CAMERA_TILT)]])
 POCKET_FLATS = {24: .041, 30: .051, 36: .060}
+INSERT_YAWS = np.deg2rad([90., 0., -90., 45., 135., -45., 180., -135.])
 FASTENERS = re.compile(r"\b(bolt|washer|nut)s?\b")
 TRAY_DESTINATION = re.compile(r"\b(?:in|into|to)\s+(?:the\s+)?tray\b")
 
@@ -75,6 +76,9 @@ class ModularPolicy(Policy):
         self.tray_pending = None
         self.tray_nut_size = None
         self.nut_plan = None
+        self.bolt_target = None
+        self.bore_refined = None
+        self.insert_options = []
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -200,6 +204,15 @@ class ModularPolicy(Policy):
             return self._view_nut()
         self._queue(moves, 8, "pocket_align", limit=12)
 
+    def _view_bolt(self):
+        center, axis, _, _ = self.bolt_target
+        _, home_rotation = self.motion.palm(HOME_Q)
+        view = overhead(np.array([1., 0., 0.]), home_rotation[:, 0])
+        moves = None if axis[2] < -.45 else self._moves(np.r_[center[:2], TABLE_Z + .30], view, near=False)
+        if moves is None:
+            return self._waypoint("approach", "top_grasp", near=False, settle=6)
+        self._queue(moves, 8, "bolt_align", limit=12)
+
     def _view_nut(self):
         center = self.nut_plan[0]
         _, home_rotation = self.motion.palm(HOME_Q)
@@ -214,7 +227,11 @@ class ModularPolicy(Policy):
         self.bolt_observed = None
         if target is None:
             return False
-        center, axis, bore, size = target
+        self.bolt_target = [np.array(target[0], dtype=float), np.array(target[1], dtype=float), target[2], target[3]]
+        return self._plan_bolt()
+
+    def _plan_bolt(self):
+        center, axis, bore, size = self.bolt_target
         _, length, head_height, _, _, mouth = BOLTS[size]
         _, current_orientation = self.motion.palm(self.commanded)
         along = axis if axis @ current_orientation[:, 0] >= 0 else -axis
@@ -243,18 +260,30 @@ class ModularPolicy(Policy):
         refined = refine_bore(observation["images"]["wrist"], observation["proprio"], bore, mouth)
         if refined is None:
             return False
-        for direction in ([0., 1., 0.], [1., 0., 0.], [0., -1., 0.]):
-            inward = np.array(direction)
+        self.bore_refined = refined
+        return self._plan_insertion()
+
+    def _plan_insertion(self):
+        """Every horizontal direction the gripper can come from to stand the bolt in its bore. The bore is
+        round, so the direction is free: keep each one whose hover and seated poses are reachable."""
+        _, _, tip_span, up, _ = self.bore_plan
+        refined = self.bore_refined
+        self.insert_options = []
+        for yaw in INSERT_YAWS:
+            inward = np.array([np.cos(yaw), np.sin(yaw), 0.])
             orientation = np.column_stack((up, np.cross(inward, up), inward))
             point = refined - .127 * inward
             above = point + (tip_span + .105) * UP
             drop = point + (tip_span - .012) * UP
             q = self.motion.solve(self.commanded, above, orientation)
             if q is not None and self.motion.solve(q, drop, orientation) is not None:
-                self.waypoints.update(transport=(above, orientation), place_tray=(drop, orientation),
-                                      retreat=(above, orientation))
-                return True
-        return False
+                self.insert_options.append((above, drop, orientation))
+        if not self.insert_options:
+            return False
+        above, drop, orientation = self.insert_options[0]
+        self.waypoints.update(transport=(above, orientation), place_tray=(drop, orientation),
+                              retreat=(above, orientation))
+        return True
 
     def _grasped(self, observation):
         width = observation["proprio"]["gripper"]
@@ -264,22 +293,39 @@ class ModularPolicy(Policy):
         return .09 <= width <= {16: .23, 24: .31, 30: .37}[size]
 
     def _transport_bolt(self):
+        """Carry the held bolt to hover over its bore. Tries each reachable approach direction with a few
+        lift heights and routes, and takes the first whose whole path stays inside the limits."""
         start, pick_orientation = self.motion.palm(self.commanded)
-        above, place_orientation = self.waypoints["transport"]
-        height = max(start[2], above[2]) + .095
-        raised = np.r_[start[:2], height]
-        over_bore = np.r_[above[:2], height]
-        q = self.commanded.copy()
-        moves = []
-        for point, orientation in ((raised, pick_orientation), (raised, place_orientation),
-                                   (over_bore, place_orientation), (above, place_orientation)):
-            segment = self._moves(point, orientation, near=True, start_q=q)
-            if segment is None:
-                self.stage = "hold"
-                return
-            q += np.sum([action["values"] for action in segment], axis=0)
-            moves.extend(segment)
-        self._queue(moves, 8, "place_tray", limit=3)
+        for above, drop, place_orientation in self.insert_options:
+            for lift in (.095, .05, .14):
+                height = max(start[2], above[2]) + lift
+                raised = np.r_[start[:2], height]
+                over_bore = np.r_[above[:2], height]
+                routes = (
+                    ((raised, pick_orientation, True), (over_bore, place_orientation, False),
+                     (above, place_orientation, True)),
+                    ((raised, pick_orientation, True), (raised, place_orientation, True),
+                     (over_bore, place_orientation, True), (above, place_orientation, True)),
+                    ((raised, pick_orientation, True), (over_bore, pick_orientation, True),
+                     (over_bore, place_orientation, True), (above, place_orientation, True)),
+                )
+                for route in routes:
+                    q = self.commanded.copy()
+                    moves = []
+                    for point, orientation, near in route:
+                        segment = self._moves(point, orientation, near=near, start_q=q)
+                        if segment is None:
+                            moves = None
+                            break
+                        q = q + np.sum([action["values"] for action in segment], axis=0)
+                        moves.extend(segment)
+                    if moves is not None:
+                        self.waypoints.update(transport=(above, place_orientation),
+                                              place_tray=(drop, place_orientation),
+                                              retreat=(above, place_orientation))
+                        self._queue(moves, 8, "place_tray", limit=3)
+                        return
+        self.stage = "hold"
 
     def _advance(self, observation):
         finish = self._next_skill()
@@ -287,11 +333,13 @@ class ModularPolicy(Policy):
             instruction = observation["instruction"].casefold()
             size = nut_request(instruction)
             request = bore_request(instruction)
-            if request is not None:
-                self.bolt_observed = bolt_target(observation.get("images", {}), observation.get("goal", {}), request)
             requests = tray_requests(instruction)
+            nut_configured = size is not None and self._configure_nut(observation, size)
+            if request is not None:
+                self.bolt_observed = bolt_target(observation.get("images", {}), observation.get("goal", {}), request,
+                                                 exclude=self.nut_plan[0] if nut_configured else None)
             if size is not None:
-                configured = self._configure_nut(observation, size)
+                configured = nut_configured
             elif (len(requests) == 1 and requests[0] in (("bolt", None, None), ("washer", None, None))
                   and not LEAVE.search(instruction)):
                 configured = self._configure(observation)
@@ -345,6 +393,16 @@ class ModularPolicy(Policy):
                 self.stage = self._next_skill()
         elif self.stage == "bore_align":
             if self._align_bore(observation):
+                self._view_bolt()
+            else:
+                self.stage = self._next_skill()
+        elif self.stage == "bolt_align":
+            size = self.bolt_target[3]
+            found = refine_bolt(observation["images"]["wrist"], observation["proprio"], self.bolt_target[0],
+                                BOLTS[size][3])
+            if found is not None and abs(found[2] - BOLT_SPAN[size] - 3.) < 10.:
+                self.bolt_target[0], self.bolt_target[1] = found[0], found[1]
+            if self._plan_bolt() and self._plan_insertion():
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
             else:
                 self.stage = self._next_skill()
