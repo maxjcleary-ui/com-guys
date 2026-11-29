@@ -12,9 +12,10 @@ from .fixture_skill import NUTS, nut_request, nut_target
 from .grounding import LEAVE, SEAT, tray_requests
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
-from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit
+from .vision import (CAMERAS, FIXTURE_BOXES, TRAY_CENTER, Camera, decode, localize_fixture, perceive,
+                     refine_round_part, refine_washer, unit, yaw_matrix)
 from .diag import explain
-from .wrist import BLOCK_TOP, BOLT_SPAN, find_pocket, refine_bolt, refine_nut
+from .wrist import BLOCK_TOP, BOLT_SPAN, find_pocket, refine_bolt, refine_nut, survey
 
 ZERO = np.zeros(6)
 UP = np.array([0., 0., 1.])
@@ -25,6 +26,11 @@ LEVEL_CAMERA = np.array([[np.cos(CAMERA_TILT), 0., np.sin(CAMERA_TILT)], [0., 1.
                          [-np.sin(CAMERA_TILT), 0., np.cos(CAMERA_TILT)]])
 POCKET_FLATS = {24: .041, 30: .051, 36: .060}
 PUSH_HEIGHT = .165  # palm height while sweeping a standing nut over: closed fingertips 27 mm above the table
+# Straight-down wrist surveys of the side of the table the loose parts start on (base frame, m).
+SURVEY_POINTS = ((np.array([.70, -.30, TABLE_Z]), .45), (np.array([.70, -.42, TABLE_Z]), .50))
+# Hull area (mm^2) of a part seen from the survey height, rectified at 12 mm: lying or on-edge nut, by size.
+NUT_AREAS = {24: (1000., 1500.), 30: (1450., 2550.), 36: (2600., 3700.)}
+BOLT_AREAS = {16: (700., 1900.), 24: (2300., 3500.), 30: (3600., 5600.)}
 INSERT_YAWS = np.deg2rad([90., 0., -90., 45., 135., -45., 180., -135., 60., 120., 30., 150., -30., -60., -120., -150.])
 FASTENERS = re.compile(r"\b(bolt|washer|nut)s?\b")
 TRAY_DESTINATION = re.compile(r"\b(?:in|into|to)\s+(?:the\s+)?tray\b")
@@ -87,6 +93,8 @@ class ModularPolicy(Policy):
         self.bore_refined = None
         self.insert_options = []
         self.topples = 0
+        self.survey_need = None
+        self.survey_blobs = []
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -211,6 +219,83 @@ class ModularPolicy(Policy):
         if moves is None:
             return self._view_nut()
         self._queue(moves, 8, "pocket_align", limit=12)
+
+    def _start_survey(self, observation, nut_size, bolt_request):
+        """Side cameras missed a part. Look straight down from high over the parts' side of the table instead."""
+        try:
+            cameras = [Camera(*args) for args in CAMERAS]
+            goals = [decode(observation["goal"][cam.name]) for cam in cameras]
+            fixture = localize_fixture(cameras, goals)
+        except Exception:
+            fixture = None
+        if fixture is None:
+            self._note("survey skipped: no fixture fit")
+            return False
+        self.survey_need = {"nut": nut_size, "bolt": bolt_request, "fixture": fixture}
+        self.survey_blobs = []
+        moves = self._look_down(*SURVEY_POINTS[0])
+        if moves is None:
+            self._note("survey pose unreachable")
+            return False
+        self._queue(moves, 6, "survey_a", limit=12)
+        return True
+
+    def _survey_targets(self):
+        need = self.survey_need
+        fixture = need["fixture"]
+        rotation = yaw_matrix(fixture[2])
+        blobs = []
+        for blob in self.survey_blobs:
+            if not any(np.linalg.norm(blob["xy"] - other["xy"]) < .02 for other in blobs):
+                blobs.append(blob)
+        self._note("survey: " + " ".join("%.0fx%.0f/%.0f@%.3f,%.3f" % (b["long"], b["short"], b["area"], *b["xy"])
+                                       for b in blobs if not b["cut"]))
+        blobs = [b for b in blobs if not b["cut"]]
+        if need["nut"] is not None:
+            sizes = [need["nut"]] if need["nut"] else [30, 36, 24]
+            for size in sizes:
+                low, high = NUT_AREAS[size]
+                found = [b for b in blobs if low <= b["area"] <= high and b["long"] / b["short"] < 1.8]
+                if len(found) == 1:
+                    flats, thickness, local = NUTS[size]
+                    center = np.r_[found[0]["xy"], TABLE_Z + thickness / 2]
+                    pocket = np.r_[fixture[:2] + rotation @ local, TABLE_Z + .115]
+                    self.nut_plan = [center, 0., pocket, fixture[2] + np.pi / 2, size]
+                    self._note("survey nut m%d at %.3f,%.3f" % (size, *found[0]["xy"]))
+                    break
+        if need["bolt"] is not None:
+            request = need["bolt"]
+            candidates = []
+            for size, (low, high) in BOLT_AREAS.items():
+                span = BOLT_SPAN[size]
+                for b in blobs:
+                    if low <= b["area"] <= high and b["long"] / b["short"] > 1.9 and abs(b["long"] - span) < 20:
+                        if self.nut_plan is not None and np.linalg.norm(b["xy"] - self.nut_plan[0][:2]) < .03:
+                            continue
+                        candidates.append((size, b))
+            choice = None
+            if request > 0:
+                matches = [c for c in candidates if c[0] == request]
+                choice = matches[0] if len(matches) == 1 else None
+            elif request == 0 and candidates:
+                # Every bolt on the table shows in the survey, so "the smaller" needs two sizes seen, unless the
+                # one seen is the smallest kit bolt. A bolt in any hole it was not asked for zeroes the episode.
+                smallest = min(c[0] for c in candidates)
+                matches = [c for c in candidates if c[0] == smallest]
+                if len(matches) == 1 and (smallest == min(BOLTS) or len({c[0] for c in candidates}) > 1):
+                    choice = matches[0]
+            elif request == -1 and candidates:
+                tray = fixture[:2] + rotation @ TRAY_CENTER
+                choice = min(candidates, key=lambda c: np.linalg.norm(c[1]["xy"] - tray))
+            if choice is not None:
+                size, b = choice
+                diameter, length, head_height, flats, local, _ = BOLTS[size]
+                center = np.r_[b["xy"], TABLE_Z + .45 * flats]
+                axis = np.array([np.cos(b["yaw"]), np.sin(b["yaw"]), 0.])
+                bore = np.r_[fixture[:2] + rotation @ local, TABLE_Z + .115]
+                self.bolt_observed = (center, axis, bore, size)
+                self._note("survey bolt m%d at %.3f,%.3f" % (size, *b["xy"]))
+        self.survey_need = None
 
     def _topple_nut(self, center, axis_yaw):
         """Knock a nut that stands on one of its flats onto a face: sweep the closed fingers through it
@@ -408,12 +493,31 @@ class ModularPolicy(Policy):
             if not configured and request is None and size is None and not self.tray_pending:
                 if not SEAT.search(instruction) and not LEAVE.search(instruction):
                     self.tray_pending = [(None, None, None)]
-            if not configured:
+            missing_nut = size is not None and not nut_configured
+            missing_bolt = request is not None and self.bolt_observed is None
+            if (missing_nut or missing_bolt) and self._start_survey(
+                    observation, size if missing_nut else None, request if missing_bolt else None):
+                pass
+            elif not configured:
                 self.stage = self._next_skill()
             elif size is not None and self.nut_plan is not None:
                 self._view_pocket()
             else:
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
+        elif self.stage == "survey_a":
+            self.survey_blobs += survey(observation["images"]["wrist"], observation["proprio"])
+            moves = self._look_down(*SURVEY_POINTS[1])
+            if moves is None:
+                self.stage = "survey_b"
+            else:
+                self._queue(moves, 6, "survey_b", limit=12)
+        elif self.stage == "survey_b":
+            self.survey_blobs += survey(observation["images"]["wrist"], observation["proprio"])
+            self._survey_targets()
+            if self.nut_plan is not None:  # the survey runs before any part is moved: the nut is still to do
+                self._view_pocket()
+            else:
+                self.stage = self._next_skill()
         elif self.stage == "pocket_align":
             size = self.nut_plan[4]
             found = find_pocket(observation["images"]["wrist"], observation["proprio"], self.nut_plan[2],

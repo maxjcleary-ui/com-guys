@@ -261,3 +261,55 @@ def refine_bolt(image, proprio, guess, flats, reach=45):
     middle = mean + along * .5 * (low + high)
     xyz = np.r_[np.array(guess[:2]) + (middle - half) * .001, TABLE_Z + .45 * flats]
     return xyz, np.r_[along, 0.], float(span)
+
+
+def survey(image, proprio, x_range=(.42, .98), y_range=(-.60, .06), height=TABLE_Z + .012, mm=2.):
+    """Loose parts seen from a high straight-down wrist view: a list of blobs with base-frame centre (m),
+    long and short extent (mm), filled area (mm^2), axis yaw and whether a hole shows through."""
+    if isinstance(image, str):
+        image = decode(image)
+    if image is None:
+        return []
+    camera = wrist_camera(proprio)
+    xs = np.arange(x_range[0], x_range[1], mm / 1000.)
+    ys = np.arange(y_range[0], y_range[1], mm / 1000.)
+    gx, gy = np.meshgrid(xs, ys)
+    points = np.column_stack((gx.ravel(), gy.ravel(), np.full(gx.size, height)))
+    pixels = camera.project(points).astype(np.float32).reshape(*gx.shape, 2)
+    patch = cv2.remap(image, pixels, None, cv2.INTER_LINEAR)
+    h, w = image.shape[:2]
+    u, v = pixels[..., 0], pixels[..., 1]
+    valid = (u >= 2) & (u <= w - 3) & (v >= 2) & (v <= h - 3)
+    # The open fingers' light grey pads and the gripper body fill the bottom of every wrist frame.
+    valid &= ~(((u > 175) & (u < 270) & (v > 195)) | ((u > 410) & (u < 520) & (v > 195)) | (v > 280))
+    mask, _ = bright_mask(cv2.GaussianBlur(patch, (3, 3), 0))
+    mask &= valid.astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    blobs = []
+    for index in range(1, count):
+        area = stats[index, cv2.CC_STAT_AREA] * mm * mm
+        if area < 150:
+            continue
+        blob = (labels == index).astype(np.uint8)
+        contours, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        hull = cv2.convexHull(max(contours, key=cv2.contourArea))
+        filled = np.zeros_like(blob)
+        cv2.drawContours(filled, [hull], -1, 1, cv2.FILLED)
+        ys_, xs_ = np.nonzero(filled)
+        pts = np.column_stack((xs_, ys_)).astype(np.float64)
+        mean = pts.mean(axis=0)
+        _, vectors = np.linalg.eigh(np.cov((pts - mean).T))
+        along = vectors[:, 1]
+        t = (pts - mean) @ along
+        s = (pts - mean) @ vectors[:, 0]
+        long_mm = (np.percentile(t, 99.5) - np.percentile(t, .5) + 1) * mm
+        short_mm = (np.percentile(s, 99.5) - np.percentile(s, .5) + 1) * mm
+        hole = int(np.count_nonzero(filled & (1 - blob) & cv2.erode(filled, np.ones((3, 3), np.uint8)))) * mm * mm
+        edge = bool(np.any(cv2.dilate(filled, np.ones((5, 5), np.uint8)) & (1 - valid.astype(np.uint8))))
+        centre = np.array([xs[0] + mean[0] * mm / 1000., ys[0] + mean[1] * mm / 1000.])
+        blobs.append({"xy": centre, "long": float(long_mm), "short": float(short_mm),
+                      "area": float(np.count_nonzero(filled) * mm * mm), "hole": float(hole),
+                      "yaw": float(np.arctan2(along[1], along[0])), "cut": edge})
+    return blobs
