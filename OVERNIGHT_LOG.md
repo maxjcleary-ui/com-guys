@@ -167,3 +167,12 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
 - hidden-gen held-out TEST on its code (in this candidate): 6/10, 56.5 (was 4/10, 31.4).
 - Local stage log, fixture misses: seed 100 bolt slips out during `extracted` (grip 0.160 -> 0.073, then hold);
   seed 103 `nut=no` at step 0 even after the retry (bolt only).
+
+## 08:55 cause of judged step-0 freezes: tripod camera pose, not colour (tray-robust)
+
+- Stress tests on real engine renders (dev seeds 0-7, policy's real step-0 act(), engine truth; no harness change):
+  public profile 16/16 move; 2D colour jitter 48/48; colour/light stress 16/16; camera pose stress (+-2.5 cm, +-2.5 deg
+  vs public +-1.5) tray 6/8, fixture 4/8 move: the fixture fit lands up to 4 cm off and the two-camera part fits fail.
+- Matches RULES "some judged repetitions vary the scene more" (the eval-profile rep). Fix in progress for 10:14:
+  per-camera pose/roll correction fitted on the fixture, then a relaxed single-camera fallback (strict pass first).
+- cand/1014 fb608c0 = a2b8e09 + tray-nuts (nut-to-tray dev 3/8 -> 7/8). Public test run in progress.
