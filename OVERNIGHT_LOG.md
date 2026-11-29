@@ -54,3 +54,16 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
   repo; 7 s per 16-step chunk on CPU (too slow for the /act budget), training needs a GPU; Modal not signed in.
 - Will not beat the scripted policy by 12:30, so paused to free CPU for the scripted candidates. Pipeline and data kept
   for after the event (`modal token new`, then tools/vla/modal_train.py).
+
+## 07:40 merged candidate measured; local-vs-judged gap investigated
+
+- merge/0814 53f0a64, given harness, test 100-107 (evalenv): bolt_to_tray 86.6 (7/8, fails 102), bolt_and_nut 41.1
+  (4/8), 0 protective stops, public mean 63.9. Baseline 075cfdd: 62.4 / 14.0 (38.2). 44fada0 per fixture-align: fixture 58.6 (6/8).
+- Gap: 44fada0 local fixture ~50-75% vs judged 0/4 (#227). Checked with a judged-version policy env (`judgedenv`:
+  Python 3.12, numpy 2.2.6, scipy 1.18.1, opencv-contrib 4.13.0.92): 44fada0 fixture seeds 100-103 = 2/4, 42.6 pts.
+  So package versions are not the cause.
+- RULES.md + runner/rc_runner/judged_plan.py: judged seeds are secret sha256 draws (< 2^31), fixed per event, and one of
+  the 4 reps per task uses the organizers' "eval" profile (wider scene variation; not in our pack). With p ~ 0.5 per rep,
+  0/4 has ~6% chance; the eval rep makes it likelier. Lever: raise local robustness, not chase a reproduction.
+- fixture-align 164bd28 (on 53f0a64): grip pad edge 4 mm clear of the bolt head (grasp_check width now 0.255),
+  tip released 30 mm into the bore, 8-arc bore-wall fit (bore centre within 0.4 mm). Test-split run pending.
