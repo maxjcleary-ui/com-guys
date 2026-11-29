@@ -103,3 +103,13 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
 - My check (own engine 8098, judgedenv): seed 101 tray 103.1, fixture 76.8, 0 clamps, 0 safety notices; selftest ALL PASS.
 - Why: tray robustness (+36 pts on tray locally), hidden-task grounding (held-out TEST 4/10 vs baseline ~1/10),
   and the stage log shows where each judged fixture rep stops (local fixture ~60-75% vs judged 0/4).
+
+## 08:14 slot: run #295 = 48ba098 (not the orchestrator's pick)
+
+- Chosen by the rule: aa0da31 (merge/0914). Test 100-107 so far: bolt_to_tray 8/8 mean 98.7 (53f0a64: 86.6);
+  fixture seeds 100-101 identical to 53f0a64 (7.5, 76.8); 0 protective stops.
+- 08:14 dashboard showed "No submission cooldown"; I filled the form with aa0da31 and clicked Submit. On reload the newest
+  run was #295, commit 48ba098, already in public evaluation: someone submitted it seconds earlier, so mine was
+  refused by the cooldown. 48ba098 = 53f0a64 + fixture-align 164bd28 (bolt-to-bore) + stage-log commits; it lacks
+  hidden-gen-2's nut fixes. Someone also moved `submit/overnight-0814` from 53f0a64 to 48ba098. Asked all sessions.
+- Next slot ~09:14: aa0da31 or better, submitted by this session only.
