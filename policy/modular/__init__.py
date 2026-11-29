@@ -213,8 +213,8 @@ class ModularPolicy(Policy):
             return "bore_start"
         return "tray_start" if self.tray_pending else "hold"
 
-    def _configure_nut(self, observation, size):
-        target = nut_target(observation.get("images", {}), observation.get("goal", {}), size)
+    def _configure_nut(self, observation, size, require_goal=False):
+        target = nut_target(observation.get("images", {}), observation.get("goal", {}), size, require_goal)
         if target is None:
             return False
         center, yaw, pocket, pocket_yaw, size = target
@@ -465,7 +465,8 @@ class ModularPolicy(Policy):
                 else:
                     # No destination grounded from the text: read it from the goal views (a nut in a pocket,
                     # a bolt in a bore), else take the one changed part to the tray.
-                    configured = self._configure_nut(observation, 0) if "nut" not in self.exclude else False
+                    configured = (self._configure_nut(observation, 0, require_goal=True)
+                                  if "nut" not in self.exclude else False)
                     if configured:
                         size = 0  # seat it through the wrist-camera pocket alignment like a named nut
                     if not configured and "bolt" not in self.exclude:
