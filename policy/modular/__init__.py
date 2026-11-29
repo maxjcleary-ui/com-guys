@@ -15,9 +15,13 @@ from .tray_skill import tray_target
 from .vision import (CAMERAS, FIXTURE_BOXES, TRAY_CENTER, Camera, decode, localize_fixture, perceive,
                      refine_round_part, refine_washer, unit, yaw_matrix)
 from .diag import explain
-from .wrist import BLOCK_TOP, BOLT_SPAN, find_pocket, refine_bolt, refine_nut, survey
+from .wrist import BLOCK_TOP, BOLT_SPAN, find_bore, find_hole, find_pocket, refine_bolt, refine_nut, survey
 
 ZERO = np.zeros(6)
+WASHER_OVER = re.compile(
+    r"\bwashers?\b[^.;]*?\b(?:over|onto|on top of|on|above|across)\s+(?:the\s+|its\s+|a\s+)?(?:matching\s+)?"
+    r"(?:(?P<size>largest|biggest|widest|smallest|narrowest|middle|m\d+)\s+)?(?:hole|bore)"
+    r"(?:\s+(?:that\s+)?(?:matches|fits|for)\s+(?:the\s+)?(?P<bolt>m\d+|larger|smaller|largest|smallest)?)?")
 UP = np.array([0., 0., 1.])
 # Wrist camera centre in the palm frame, and the palm tilt that points its optical axis straight down.
 WRIST_CAMERA = np.array([-.1103, .014, -.0665])
@@ -31,6 +35,7 @@ SURVEY_POINTS = ((np.array([.70, -.30, TABLE_Z]), .45), (np.array([.70, -.42, TA
 # Hull area (mm^2) of a part seen from the survey height, rectified at 12 mm: lying or on-edge nut, by size.
 NUT_AREAS = {24: (1000., 1500.), 30: (1450., 2550.), 36: (2600., 3700.)}
 BOLT_AREAS = {16: (700., 1900.), 24: (2300., 3500.), 30: (3600., 5600.)}
+BORE_DIAMETERS = {16: .020, 24: .028, 30: .035}
 GRIP_BELOW_HEAD = {16: .012, 24: .030, 30: .050}
 INSERT_YAWS = np.deg2rad([90., 0., -90., 45., 135., -45., 180., -135., 60., 120., 30., 150., -30., -60., -120., -150.])
 FASTENERS = re.compile(r"\b(bolt|washer|nut)s?\b")
@@ -96,6 +101,7 @@ class ModularPolicy(Policy):
         self.topples = 0
         self.survey_need = None
         self.survey_blobs = []
+        self.washer_hole = None
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -166,6 +172,41 @@ class ModularPolicy(Policy):
             "retreat": (tray_high, place_orientation),
         }
         return True
+
+    def _configure_washer_hole(self, observation, spec):
+        """A washer laid flat over a hole: pick it like a tray washer, then drop it centred on the hole's mouth."""
+        images, goal = observation.get("images", {}), observation.get("goal", {})
+        scene = perceive(images, goal, "washer")
+        if scene is None:
+            self._note("washer not found")
+            return False
+        cameras = [Camera(*args) for args in CAMERAS]
+        fixture = localize_fixture(cameras, [decode(goal[cam.name]) for cam in cameras])
+        if fixture is None:
+            return False
+        rotation = yaw_matrix(fixture[2])
+        bores = {m: np.r_[fixture[:2] + rotation @ BOLTS[m][4], BLOCK_TOP] for m in BOLTS}
+        size = spec
+        if size not in BOLTS:
+            try:
+                from .fixture_skill import foreground, goal_nut_size
+                current = [decode(images[cam.name]) for cam in cameras]
+                goals = [decode(goal[cam.name]) for cam in cameras]
+                size = goal_nut_size(cameras, [foreground(b, a, min_area=24) for a, b in zip(current, goals)], bores)
+            except Exception:
+                size = None
+            if size is None:
+                size = 16 if spec == "small" else 30  # the M33 washer goes on the M30 hole
+        self.washer_hole = [bores[size], size]
+        self.scene = scene
+        self._note("washer over m%d hole" % size)
+        return True
+
+    def _plan_washer_drop(self):
+        hole, size = self.washer_hole
+        # Like a tray drop, but the washer's centre rests on the block top: palm 132.5 mm above it, 3 mm to fall.
+        self.scene = type(self.scene)(self.scene.part, hole - (.145 - .1325 - .0025 - .003) * UP, self.scene.tray_axis)
+        return self._plan_tray()
 
     def _next_skill(self):
         if self.bolt_observed is not None:
@@ -478,6 +519,21 @@ class ModularPolicy(Policy):
         finish = self._next_skill()
         if self.stage == "approach":
             instruction = observation["instruction"].casefold()
+            washer = WASHER_OVER.search(instruction)
+            if washer is not None:
+                word = (washer["size"] or washer["bolt"] or "").lower()
+                spec = (int(word[1:]) if word.startswith("m") and word[1:].isdigit() else
+                        30 if word in ("largest", "biggest", "widest", "larger") else
+                        "small" if word in ("smallest", "narrowest", "smaller") else 24 if word == "middle" else 0)
+                if spec == 33:
+                    spec = 30
+                if self._configure_washer_hole(observation, spec):
+                    moves = self._look_down(self.washer_hole[0], .26)
+                    if moves is not None:
+                        self._queue(moves, 8, "washer_hole_align", limit=12)
+                        return
+                    self.stage = "washer_hole_align"
+                    return
             size = nut_request(instruction)
             request = bore_request(instruction)
             requests = tray_requests(instruction)
@@ -515,6 +571,21 @@ class ModularPolicy(Policy):
                 self._view_pocket()
             else:
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
+        elif self.stage == "washer_hole_align":
+            hole, size = self.washer_hole
+            # Measured on straight-down views: the mouth ring locates the M16 hole best (1.6 mm median), the dark
+            # shaft locates the M24 and M30 holes best (2 mm).
+            finder = find_bore if size == 16 else find_hole
+            found = finder(observation["images"]["wrist"], observation["proprio"], hole, BORE_DIAMETERS[size])
+            if found is not None:
+                self._note("hole m%d moved %.0f,%.0f mm (peak %.0f)" % (size, *(1000 * (found[0] - hole[:2])), found[1]))
+                self.washer_hole[0] = np.r_[found[0], BLOCK_TOP]
+            else:
+                self._note("hole m%d not seen" % size)
+            if self._plan_washer_drop():
+                self._waypoint("approach", "top_grasp", near=False, settle=6)
+            else:
+                self.stage = "hold"
         elif self.stage == "survey_a":
             self.survey_blobs += survey(observation["images"]["wrist"], observation["proprio"])
             moves = self._look_down(*SURVEY_POINTS[1])

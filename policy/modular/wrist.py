@@ -313,3 +313,34 @@ def survey(image, proprio, x_range=(.42, .98), y_range=(-.60, .06), height=TABLE
                       "area": float(np.count_nonzero(filled) * mm * mm), "hole": float(hole),
                       "yaw": float(np.arctan2(along[1], along[0])), "cut": edge})
     return blobs
+
+
+def find_hole(image, proprio, guess, bore_diameter, reach=40):
+    """Centre (x, y) of a bore seen from straight above: a dark disc (the shaft) inside the bright top face,
+    or None. Returns (xy, score)."""
+    if isinstance(image, str):
+        image = decode(image)
+    if image is None:
+        return None
+    inner = 500 * bore_diameter - 2
+    outer0, outer1 = 500 * bore_diameter + 9, 500 * bore_diameter + 14
+    pad = int(np.ceil(outer1)) + 2
+    half = reach + pad
+    patch, valid = rectify(image, proprio, guess, BLOCK_TOP, half)
+    if patch is None:
+        return None
+    span = np.arange(-pad, pad + 1)
+    r = np.hypot(span[:, None], span[None, :])
+    disc = (r <= inner).astype(np.float32)
+    ring = ((r >= outer0) & (r <= outer1)).astype(np.float32)
+    kernel = ring / ring.sum() - disc / disc.sum()
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    score = cv2.filter2D(gray, -1, kernel)
+    cyan = (patch[:, :, 0].astype(np.float32) - patch[:, :, 2] > 25).astype(np.float32)
+    on_block = cv2.filter2D(cyan * valid, -1, ring / ring.sum())
+    score[on_block < .85] = -1e3
+    window = score[pad:pad + 2 * reach + 1, pad:pad + 2 * reach + 1]
+    _, peak, _, (x, y) = cv2.minMaxLoc(window)
+    if peak < 20:
+        return None
+    return np.array(guess[:2]) + (np.array([x, y]) - reach) * .001, float(peak)
