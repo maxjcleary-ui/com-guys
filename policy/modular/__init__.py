@@ -110,9 +110,48 @@ class ModularPolicy(Policy):
             return False
         return self._plan_tray()
 
+    def _plan_upright_bolt(self):
+        """A standing or leaning bolt: grip the shank from straight above and carry it high over the block."""
+        part = self.scene.part
+        _, home_rotation = self.motion.palm(self.commanded)
+        if part.pose == "standing":
+            grip = part.center.copy()
+            level = np.r_[home_rotation[:2, 0], 0.]
+            choices = [unit(level), np.cross(UP, unit(level))]
+            away = np.zeros(3)
+            drop_height = .208
+        else:
+            grip = part.center.copy()
+            level = np.r_[part.axis[:2], 0.]
+            # Fingers close across the lean plane, parallel to the block face; lift away from the face.
+            choices = [unit(level)]
+            away = .025 * unit(level)
+            drop_height = .200
+        for along in choices:
+            orientation = overhead(along, home_rotation[:, 0])
+            grasp = grip + .125 * UP
+            if clears_fixture_at_bolt_grasp(self.scene, grasp, orientation):
+                break
+        else:
+            return False
+        place_orientation = overhead(self.scene.tray_axis, orientation[:, 0])
+        lift = grasp + .22 * UP + away
+        tray_high = self.scene.tray + .37 * UP
+        self.waypoints = {
+            "approach": (grasp + .17 * UP, orientation),
+            "top_grasp": (grasp, orientation),
+            "lift": (lift, orientation),
+            "transport": (tray_high, place_orientation),
+            "place_tray": (self.scene.tray + drop_height * UP, place_orientation),
+            "retreat": (tray_high, place_orientation),
+        }
+        return True
+
     def _plan_tray(self):
         part = self.scene.part
         self.kind = part.kind
+        if part.kind == "bolt" and part.pose != "lying":
+            return self._plan_upright_bolt()
         _, home_rotation = self.motion.palm(self.commanded)
         place_axis = self.scene.tray_axis if part.kind == "bolt" else np.cross(UP, self.scene.tray_axis)
         pick_axis = part.axis if part.kind in ("bolt", "nut") else place_axis
