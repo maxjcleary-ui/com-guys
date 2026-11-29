@@ -42,7 +42,7 @@ class ModularTests(unittest.TestCase):
         self.assertEqual(excluded_kinds("put the washer in the tray and leave the bolt where it is."), {"bolt"})
         self.assertEqual(excluded_kinds("leave the washer in the tray"), set())
         self.assertEqual(fixture_requests("align the nut with its matching pocket in the fixture."), (0, None))
-        self.assertEqual(fixture_requests("put the bolt into the bore that fits it."), (None, -2))
+        self.assertEqual(fixture_requests("put the bolt into the bore that fits it."), (None, -3))
         self.assertEqual(fixture_requests("put the nut near the hex pocket"), (None, None))
         self.assertEqual(tray_requests("put the smaller part in the tray."), [(None, None, "smaller")])
         self.assertTrue(STACK.search("slide the washer over the upright bolt."))

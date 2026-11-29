@@ -14,11 +14,18 @@ from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
 from .upright import refine_standing, stand_grip, upright_bolt
 from .vision import set_wrist_fixture
-from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, retry_balanced, unit
-from .wrist import BLOCK_TOP, BOLT_SPAN, find_bore_arcs, find_pocket, refine_bolt, refine_nut
+from .vision import (CAMERAS, FIXTURE_BOXES, TRAY_CENTER, Camera, decode, localize_fixture, perceive,
+                     refine_round_part, refine_washer, retry_balanced, unit, yaw_matrix)
+from .diag import explain
+from .wrist import (BLOCK_TOP, BOLT_SPAN, find_bore, find_bore_arcs, find_hole, find_pocket, refine_bolt,
+                    refine_nut, survey)
 
 ZERO = np.zeros(6)
 PAD_HALF_WIDTH = .0135  # Robotiq 2F-140 pad box half-size along the gripped bolt's axis
+WASHER_OVER = re.compile(
+    r"\bwashers?\b[^.;]*?\b(?:over|onto|on top of|on|above|across)\s+(?:the\s+|its\s+|a\s+)?(?:matching\s+)?"
+    r"(?:(?P<size>largest|biggest|widest|smallest|narrowest|middle|m\d+)\s+)?(?:hole|bore)"
+    r"(?:\s+(?:that\s+)?(?:matches|fits|for)\s+(?:the\s+)?(?P<bolt>m\d+|larger|smaller|largest|smallest)?)?")
 UP = np.array([0., 0., 1.])
 # Wrist camera centre in the palm frame, and the palm tilt that points its optical axis straight down.
 WRIST_CAMERA = np.array([-.1103, .014, -.0665])
@@ -27,6 +34,13 @@ LEVEL_CAMERA = np.array([[np.cos(CAMERA_TILT), 0., np.sin(CAMERA_TILT)], [0., 1.
                          [-np.sin(CAMERA_TILT), 0., np.cos(CAMERA_TILT)]])
 POCKET_FLATS = {24: .041, 30: .051, 36: .060}
 PUSH_HEIGHT = .165  # palm height while sweeping a standing nut over: closed fingertips 27 mm above the table
+# Straight-down wrist surveys of the side of the table the loose parts start on (base frame, m).
+SURVEY_POINTS = ((np.array([.70, -.30, TABLE_Z]), .45), (np.array([.70, -.42, TABLE_Z]), .50))
+# Hull area (mm^2) of a part seen from the survey height, rectified at 12 mm: lying or on-edge nut, by size.
+NUT_AREAS = {24: (1000., 1500.), 30: (1450., 2550.), 36: (2600., 3700.)}
+BOLT_AREAS = {16: (700., 1900.), 24: (2300., 3500.), 30: (3600., 5600.)}
+BORE_DIAMETERS = {16: .020, 24: .028, 30: .035}
+GRIP_BELOW_HEAD = {16: .012, 24: .030, 30: .050}
 INSERT_YAWS = np.deg2rad([90., 0., -90., 45., 135., -45., 180., -135., 60., 120., 30., 150., -30., -60., -120., -150.])
 FASTENERS = re.compile(r"\b(bolt|washer|nut)s?\b")
 TRAY_DESTINATION = re.compile(r"\b(?:in|into|to)\s+(?:the\s+)?tray\b")
@@ -62,8 +76,13 @@ class ModularPolicy(Policy):
         self.motion = Motion()
         self.episode_id = None
 
+    def _note(self, text):
+        self.notes.append(text)
+
     def reset(self, episode_id):
         self.episode_id = episode_id
+        self.notes = []
+        self.episodes = getattr(self, "episodes", 0) + 1
         self.commanded = HOME_Q.copy()
         self.last_step = None
         self.actions_by_step = {}
@@ -88,6 +107,9 @@ class ModularPolicy(Policy):
         self.topples = 0
         self.bolt_size = 30
         self.exclude = frozenset()
+        self.survey_need = None
+        self.survey_blobs = []
+        self.washer_hole = None
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -213,6 +235,41 @@ class ModularPolicy(Policy):
         }
         return True
 
+    def _configure_washer_hole(self, observation, spec):
+        """A washer laid flat over a hole: pick it like a tray washer, then drop it centred on the hole's mouth."""
+        images, goal = observation.get("images", {}), observation.get("goal", {})
+        scene = perceive(images, goal, "washer")
+        if scene is None:
+            self._note("washer not found")
+            return False
+        cameras = [Camera(*args) for args in CAMERAS]
+        fixture = localize_fixture(cameras, [decode(goal[cam.name]) for cam in cameras])
+        if fixture is None:
+            return False
+        rotation = yaw_matrix(fixture[2])
+        bores = {m: np.r_[fixture[:2] + rotation @ BOLTS[m][4], BLOCK_TOP] for m in BOLTS}
+        size = spec
+        if size not in BOLTS:
+            try:
+                from .fixture_skill import foreground, goal_nut_size
+                current = [decode(images[cam.name]) for cam in cameras]
+                goals = [decode(goal[cam.name]) for cam in cameras]
+                size = goal_nut_size(cameras, [foreground(b, a, min_area=24) for a, b in zip(current, goals)], bores)
+            except Exception:
+                size = None
+            if size is None:
+                size = 16 if spec == "small" else 30  # the M33 washer goes on the M30 hole
+        self.washer_hole = [bores[size], size]
+        self.scene = scene
+        self._note("washer over m%d hole" % size)
+        return True
+
+    def _plan_washer_drop(self):
+        hole, size = self.washer_hole
+        # Like a tray drop, but the washer's centre rests on the block top: palm 132.5 mm above it, 3 mm to fall.
+        self.scene = type(self.scene)(self.scene.part, hole - (.145 - .1325 - .0025 - .003) * UP, self.scene.tray_axis)
+        return self._plan_tray()
+
     def _next_skill(self):
         if self.bolt_observed is not None:
             return "bore_start"
@@ -267,6 +324,91 @@ class ModularPolicy(Policy):
         if moves is None:
             return self._view_nut()
         self._queue(moves, 8, "pocket_align", limit=12)
+
+    def _start_survey(self, observation, nut_size, bolt_request):
+        """Side cameras missed a part. Look straight down from high over the parts' side of the table instead."""
+        try:
+            cameras = [Camera(*args) for args in CAMERAS]
+            goals = [decode(observation["goal"][cam.name]) for cam in cameras]
+            fixture = localize_fixture(cameras, goals)
+        except Exception:
+            fixture = None
+        if fixture is None:
+            self._note("survey skipped: no fixture fit")
+            return False
+        self.survey_need = {"nut": nut_size, "bolt": bolt_request, "fixture": fixture}
+        self.survey_blobs = []
+        moves = self._look_down(*SURVEY_POINTS[0])
+        if moves is None:
+            self._note("survey pose unreachable")
+            return False
+        self._queue(moves, 6, "survey_a", limit=12)
+        return True
+
+    def _survey_targets(self):
+        need = self.survey_need
+        fixture = need["fixture"]
+        rotation = yaw_matrix(fixture[2])
+        blobs = []
+        for blob in self.survey_blobs:
+            if not any(np.linalg.norm(blob["xy"] - other["xy"]) < .02 for other in blobs):
+                blobs.append(blob)
+        self._note("survey: " + " ".join("%.0fx%.0f/%.0f@%.3f,%.3f" % (b["long"], b["short"], b["area"], *b["xy"])
+                                       for b in blobs if not b["cut"]))
+        blobs = [b for b in blobs if not b["cut"]]
+        if need["nut"] is not None:
+            sizes = [need["nut"]] if need["nut"] else [30, 36, 24]
+            for size in sizes:
+                low, high = NUT_AREAS[size]
+                found = [b for b in blobs if low <= b["area"] <= high and b["long"] / b["short"] < 1.8]
+                if len(found) == 1:
+                    flats, thickness, local = NUTS[size]
+                    center = np.r_[found[0]["xy"], TABLE_Z + thickness / 2]
+                    pocket = np.r_[fixture[:2] + rotation @ local, TABLE_Z + .115]
+                    self.nut_plan = [center, 0., pocket, fixture[2] + np.pi / 2, size]
+                    self._note("survey nut m%d at %.3f,%.3f" % (size, *found[0]["xy"]))
+                    break
+        if need["bolt"] is not None:
+            request = need["bolt"]
+            candidates = []
+            for size, (low, high) in BOLT_AREAS.items():
+                span = BOLT_SPAN[size]
+                for b in blobs:
+                    if low <= b["area"] <= high and b["long"] / b["short"] > 1.9 and abs(b["long"] - span) < 20:
+                        if self.nut_plan is not None and np.linalg.norm(b["xy"] - self.nut_plan[0][:2]) < .03:
+                            continue
+                        candidates.append((size, b))
+            choice = None
+            if request > 0:
+                matches = [c for c in candidates if c[0] == request]
+                choice = matches[0] if len(matches) == 1 else None
+            elif request == 0 and candidates:
+                # Every bolt on the table shows in the survey, so "the smaller" needs two sizes seen, unless the
+                # one seen is the smallest kit bolt. A bolt in any hole it was not asked for zeroes the episode.
+                smallest = min(c[0] for c in candidates)
+                matches = [c for c in candidates if c[0] == smallest]
+                if len(matches) == 1 and (smallest == min(BOLTS) or len({c[0] for c in candidates}) > 1):
+                    choice = matches[0]
+            elif request == -2 and candidates:
+                largest = max(c[0] for c in candidates)
+                matches = [c for c in candidates if c[0] == largest]
+                if len(matches) == 1 and (largest == max(BOLTS) or len({c[0] for c in candidates}) > 1):
+                    choice = matches[0]
+            elif request == -3 and len(candidates) == 1:
+                choice = candidates[0]
+            elif request in (-1, -4) and len(candidates) > 1:
+                tray = fixture[:2] + rotation @ TRAY_CENTER
+                pick = min if request == -1 else max
+                choice = pick(candidates, key=lambda c: np.linalg.norm(c[1]["xy"] - tray))
+            if choice is not None:
+                size, b = choice
+                diameter, length, head_height, flats, local, _ = BOLTS[size]
+                center = np.r_[b["xy"], TABLE_Z + .45 * flats]
+                axis = np.array([np.cos(b["yaw"]), np.sin(b["yaw"]), 0.])
+                bore = np.r_[fixture[:2] + rotation @ local, TABLE_Z + .115]
+                self.bolt_observed = (center, axis, bore, size)
+                self._note("survey bolt m%d at %.3f,%.3f" % (size, *b["xy"]))
+        self.survey_need = None
 
     def _topple_nut(self, center, axis_yaw):
         """Knock a nut that stands on one of its flats onto a face: sweep the closed fingers through it
@@ -398,6 +540,8 @@ class ModularPolicy(Policy):
         if refined is None:
             return False
         self.bore_refined = refined
+        self._note("bore m%d at %.3f,%.3f (moved %.0f,%.0f mm)" % (self.bore_plan[-1], refined[0], refined[1],
+                                                                   *(1000 * (refined[:2] - bore[:2]))))
         return self._plan_insertion()
 
     def _plan_insertion(self):
@@ -445,7 +589,7 @@ class ModularPolicy(Policy):
         """Carry the held bolt to hover over its bore. Tries each reachable approach direction with a few
         lift heights and routes, and takes the first whose whole path stays inside the limits."""
         start, pick_orientation = self.motion.palm(self.commanded)
-        for above, drop, place_orientation in self.insert_options:
+        for option, (above, drop, place_orientation) in enumerate(self.insert_options):
             for lift in (.095, .05, .14):
                 height = max(start[2], above[2]) + lift
                 raised = np.r_[start[:2], height]
@@ -458,7 +602,7 @@ class ModularPolicy(Policy):
                     ((raised, pick_orientation, True), (over_bore, pick_orientation, True),
                      (over_bore, place_orientation, True), (above, place_orientation, True)),
                 )
-                for route in routes:
+                for route_index, route in enumerate(routes):
                     q = self.commanded.copy()
                     moves = []
                     for point, orientation, near in route:
@@ -469,17 +613,35 @@ class ModularPolicy(Policy):
                         q = q + np.sum([action["values"] for action in segment], axis=0)
                         moves.extend(segment)
                     if moves is not None:
+                        self._note("carry option %d of %d, lift %.3f, route %d" % (
+                            option + 1, len(self.insert_options), lift, route_index + 1))
                         self.waypoints.update(transport=(above, place_orientation),
                                               place_tray=(drop, place_orientation),
                                               retreat=(above, place_orientation))
                         self._queue(moves, 8, "place_tray", limit=3)
                         return
+        self._note("no carry path in %d options" % len(self.insert_options))
         self.stage = "hold"
 
     def _advance(self, observation):
         finish = self._next_skill()
         if self.stage == "approach":
             instruction = observation["instruction"].casefold()
+            washer = WASHER_OVER.search(instruction)
+            if washer is not None:
+                word = (washer["size"] or washer["bolt"] or "").lower()
+                spec = (int(word[1:]) if word.startswith("m") and word[1:].isdigit() else
+                        30 if word in ("largest", "biggest", "widest", "larger") else
+                        "small" if word in ("smallest", "narrowest", "smaller") else 24 if word == "middle" else 0)
+                if spec == 33:
+                    spec = 30
+                if self._configure_washer_hole(observation, spec):
+                    moves = self._look_down(self.washer_hole[0], .26)
+                    if moves is not None:
+                        self._queue(moves, 8, "washer_hole_align", limit=12)
+                        return
+                    self.stage = "washer_hole_align"
+                    return
             size = nut_request(instruction)
             request = bore_request(instruction)
             pocket, bore = fixture_requests(instruction)
@@ -496,6 +658,13 @@ class ModularPolicy(Policy):
                 self.bolt_observed = bolt_target(observation.get("images", {}), observation.get("goal", {}), request,
                                                  exclude=self.nut_plan[0] if nut_configured else None)
             single = False
+            if (size is not None and not nut_configured) or (request is not None and self.bolt_observed is None):
+                self._note("why: " + explain(observation.get("images", {}), observation.get("goal", {})))
+            self._note("parse nut=%s%s bore=%s%s tray=%s" % (
+                size, "" if size is None else ("(found m%d)" % self.nut_plan[4] if nut_configured else "(not found)"),
+                request, "" if request is None else ("(found m%d %s)" % (
+                    self.bolt_observed[3], "leaning" if self.bolt_observed[1][2] < -.45 else "lying")
+                    if self.bolt_observed is not None else "(not found)"), requests))
             if size is not None:
                 configured = nut_configured
             elif (len(requests) == 1 and requests[0] in (("bolt", None, None), ("washer", None, None))
@@ -526,23 +695,63 @@ class ModularPolicy(Policy):
                                                          observation.get("goal", {}), -3)
                     if not configured and self.bolt_observed is None:
                         self.tray_pending = [(None, None, None)]
-            if not configured:
+            # A named nut or bolt the side cameras did not find: survey the table from the wrist camera instead.
+            missing_nut = size is not None and self.nut_plan is None
+            missing_bolt = request is not None and self.bolt_observed is None
+            if (missing_nut or missing_bolt) and self._start_survey(
+                    observation, size if missing_nut else None, request if missing_bolt else None):
+                pass
+            elif not configured:
                 self.stage = self._next_skill()
             elif size is not None and self.nut_plan is not None:
                 self._view_pocket()
             else:
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
+        elif self.stage == "washer_hole_align":
+            hole, size = self.washer_hole
+            # Measured on straight-down views: the mouth ring locates the M16 hole best (1.6 mm median), the dark
+            # shaft locates the M24 and M30 holes best (2 mm).
+            finder = find_bore if size == 16 else find_hole
+            found = finder(observation["images"]["wrist"], observation["proprio"], hole, BORE_DIAMETERS[size])
+            if found is not None:
+                self._note("hole m%d moved %.0f,%.0f mm (peak %.0f)" % (size, *(1000 * (found[0] - hole[:2])), found[1]))
+                self.washer_hole[0] = np.r_[found[0], BLOCK_TOP]
+            else:
+                self._note("hole m%d not seen" % size)
+            if self._plan_washer_drop():
+                self._waypoint("approach", "top_grasp", near=False, settle=6)
+            else:
+                self.stage = "hold"
+        elif self.stage == "survey_a":
+            self.survey_blobs += survey(observation["images"]["wrist"], observation["proprio"])
+            moves = self._look_down(*SURVEY_POINTS[1])
+            if moves is None:
+                self.stage = "survey_b"
+            else:
+                self._queue(moves, 6, "survey_b", limit=12)
+        elif self.stage == "survey_b":
+            self.survey_blobs += survey(observation["images"]["wrist"], observation["proprio"])
+            self._survey_targets()
+            if self.nut_plan is not None:  # the survey runs before any part is moved: the nut is still to do
+                self._view_pocket()
+            else:
+                self.stage = self._next_skill()
         elif self.stage == "pocket_align":
             size = self.nut_plan[4]
             found = find_pocket(observation["images"]["wrist"], observation["proprio"], self.nut_plan[2],
                                 POCKET_FLATS[size], self.nut_plan[3])
             if found is not None:
+                self._note("pocket moved %.0f,%.0f mm" % tuple(1000 * (found[0] - self.nut_plan[2][:2])))
                 self.nut_plan[2] = np.r_[found[0], BLOCK_TOP]
+            else:
+                self._note("pocket not seen")
             self._view_nut()
         elif self.stage == "nut_align":
             flats, thickness, _ = NUTS[self.nut_plan[4]]
             found = refine_nut(observation["images"]["wrist"], observation["proprio"], self.nut_plan[0],
                                flats, thickness)
+            self._note("nut %s" % ("not seen" if found is None else found[2] + " moved %.0f,%.0f mm" % tuple(
+                1000 * (found[0][:2] - self.nut_plan[0][:2]))))
             if found is not None and found[2] == "lying":
                 self.nut_plan[0], self.nut_plan[1] = found[0], found[1]
             elif found is not None and self.topples < 2:
@@ -585,6 +794,8 @@ class ModularPolicy(Policy):
             size = self.bolt_target[3]
             found = refine_bolt(observation["images"]["wrist"], observation["proprio"], self.bolt_target[0],
                                 BOLTS[size][3])
+            self._note("bolt m%d %s" % (size, "not seen" if found is None else "span %.0f moved %.0f,%.0f mm" % (
+                found[2], *(1000 * (found[0][:2] - self.bolt_target[0][:2])))))
             if found is not None and abs(found[2] - BOLT_SPAN[size] - 3.) < 10.:
                 self.bolt_target[0], self.bolt_target[1] = found[0], found[1]
             if self._plan_bolt() and self._plan_insertion():
@@ -664,6 +875,9 @@ class ModularPolicy(Policy):
             else:
                 self._waypoint("place_tray", "release", near=True, settle=8)
         elif self.stage == "release":
+            if self.kind == "bore":
+                palm, _ = self.motion.palm(self.commanded)
+                self._note("release palm at %.3f,%.3f,%.3f" % tuple(palm))
             self.gripper = 1.
             self._queue([], 22, "retreat", limit=4)
         elif self.stage == "retreat":
@@ -699,12 +913,23 @@ class ModularPolicy(Policy):
             self.stage = "hold"
         if not self.pending:
             before = self.stage
-            self._advance(observation)
-            if self.stage != before:
-                try:
-                    self._log_stage(observation, before)
-                except Exception:  # diagnostics must never fail a repetition
-                    pass
+            if step == 0:
+                print(f"[cg] ep{self.episodes} task={observation.get('task_id')} | {observation.get('instruction', '')[:110]}",
+                      flush=True)
+            try:
+                self._advance(observation)
+            except Exception as exc:  # never crash a judged repetition: stop moving and keep what is placed
+                import traceback
+                print("[cg] ERROR in stage %s: %r %s" % (before, exc, traceback.format_exc(limit=3).replace("\n", " | ")),
+                      flush=True)
+                self.pending = []
+                self.stage = "hold"
+            routine = self.stage in ("close", "grasp_check", "lift_check", "release", "retreat", "open")
+            if (self.stage != before and not routine) or self.notes:
+                width = observation.get("proprio", {}).get("gripper", -1.)
+                print(f"[cg] ep{self.episodes} s{step} {before}>{self.stage} k={self.kind} g={width:.2f} "
+                      + "; ".join(self.notes), flush=True)
+                self.notes = []
         if self.pending:
             actions, self.pending = self.pending[:self.limit], self.pending[self.limit:]
         else:

@@ -295,3 +295,86 @@ def find_bore_arcs(image, proprio, guess, diameter, reach=40, prior_sigma=25.):
     if peak < 2. * np.median(edges[valid]) + 2.:
         return None
     return np.array(guess[:2]) + (np.array([x, y]) - reach) * .001, float(peak)
+
+
+def survey(image, proprio, x_range=(.42, .98), y_range=(-.60, .06), height=TABLE_Z + .012, mm=2.):
+    """Loose parts seen from a high straight-down wrist view: a list of blobs with base-frame centre (m),
+    long and short extent (mm), filled area (mm^2), axis yaw and whether a hole shows through."""
+    if isinstance(image, str):
+        image = decode(image)
+    if image is None:
+        return []
+    camera = wrist_camera(proprio)
+    xs = np.arange(x_range[0], x_range[1], mm / 1000.)
+    ys = np.arange(y_range[0], y_range[1], mm / 1000.)
+    gx, gy = np.meshgrid(xs, ys)
+    points = np.column_stack((gx.ravel(), gy.ravel(), np.full(gx.size, height)))
+    pixels = camera.project(points).astype(np.float32).reshape(*gx.shape, 2)
+    patch = cv2.remap(image, pixels, None, cv2.INTER_LINEAR)
+    h, w = image.shape[:2]
+    u, v = pixels[..., 0], pixels[..., 1]
+    valid = (u >= 2) & (u <= w - 3) & (v >= 2) & (v <= h - 3)
+    # The open fingers' light grey pads and the gripper body fill the bottom of every wrist frame.
+    valid &= ~(((u > 175) & (u < 270) & (v > 195)) | ((u > 410) & (u < 520) & (v > 195)) | (v > 280))
+    mask, _ = bright_mask(cv2.GaussianBlur(patch, (3, 3), 0))
+    mask &= valid.astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    blobs = []
+    for index in range(1, count):
+        area = stats[index, cv2.CC_STAT_AREA] * mm * mm
+        if area < 150:
+            continue
+        blob = (labels == index).astype(np.uint8)
+        contours, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        hull = cv2.convexHull(max(contours, key=cv2.contourArea))
+        filled = np.zeros_like(blob)
+        cv2.drawContours(filled, [hull], -1, 1, cv2.FILLED)
+        ys_, xs_ = np.nonzero(filled)
+        pts = np.column_stack((xs_, ys_)).astype(np.float64)
+        mean = pts.mean(axis=0)
+        _, vectors = np.linalg.eigh(np.cov((pts - mean).T))
+        along = vectors[:, 1]
+        t = (pts - mean) @ along
+        s = (pts - mean) @ vectors[:, 0]
+        long_mm = (np.percentile(t, 99.5) - np.percentile(t, .5) + 1) * mm
+        short_mm = (np.percentile(s, 99.5) - np.percentile(s, .5) + 1) * mm
+        hole = int(np.count_nonzero(filled & (1 - blob) & cv2.erode(filled, np.ones((3, 3), np.uint8)))) * mm * mm
+        edge = bool(np.any(cv2.dilate(filled, np.ones((5, 5), np.uint8)) & (1 - valid.astype(np.uint8))))
+        centre = np.array([xs[0] + mean[0] * mm / 1000., ys[0] + mean[1] * mm / 1000.])
+        blobs.append({"xy": centre, "long": float(long_mm), "short": float(short_mm),
+                      "area": float(np.count_nonzero(filled) * mm * mm), "hole": float(hole),
+                      "yaw": float(np.arctan2(along[1], along[0])), "cut": edge})
+    return blobs
+
+
+def find_hole(image, proprio, guess, bore_diameter, reach=40):
+    """Centre (x, y) of a bore seen from straight above: a dark disc (the shaft) inside the bright top face,
+    or None. Returns (xy, score)."""
+    if isinstance(image, str):
+        image = decode(image)
+    if image is None:
+        return None
+    inner = 500 * bore_diameter - 2
+    outer0, outer1 = 500 * bore_diameter + 9, 500 * bore_diameter + 14
+    pad = int(np.ceil(outer1)) + 2
+    half = reach + pad
+    patch, valid = rectify(image, proprio, guess, BLOCK_TOP, half)
+    if patch is None:
+        return None
+    span = np.arange(-pad, pad + 1)
+    r = np.hypot(span[:, None], span[None, :])
+    disc = (r <= inner).astype(np.float32)
+    ring = ((r >= outer0) & (r <= outer1)).astype(np.float32)
+    kernel = ring / ring.sum() - disc / disc.sum()
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    score = cv2.filter2D(gray, -1, kernel)
+    cyan = (patch[:, :, 0].astype(np.float32) - patch[:, :, 2] > 25).astype(np.float32)
+    on_block = cv2.filter2D(cyan * valid, -1, ring / ring.sum())
+    score[on_block < .85] = -1e3
+    window = score[pad:pad + 2 * reach + 1, pad:pad + 2 * reach + 1]
+    _, peak, _, (x, y) = cv2.minMaxLoc(window)
+    if peak < 20:
+        return None
+    return np.array(guess[:2]) + (np.array([x, y]) - reach) * .001, float(peak)

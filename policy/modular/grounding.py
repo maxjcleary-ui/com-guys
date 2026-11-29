@@ -108,7 +108,7 @@ GENERIC = re.compile(r"\b(?:fasteners?|parts?|pieces?|hardware|items?|objects?|c
 def fixture_requests(instruction):
     """(pocket_size, bore_request) from destination nouns: None when that destination is not asked for.
     pocket_size: 0 (any, the goal view decides) or a metric size. bore_request: a metric size, 0 for the
-    smaller bolt, -2 for the bolt the goal view shows (bolt_skill.bolt_target)."""
+    smaller bolt, -3 for the bolt the goal view shows (bolt_skill.bolt_target)."""
     pocket = bore = None
     for clause in CLAUSE.split(instruction):
         if LEAVE.search(clause):
@@ -122,5 +122,5 @@ def fixture_requests(instruction):
         elif BORE.search(clause) and not POCKET.search(clause) and ("bolt" in kinds or (generic and not kinds)):
             sizes = [size for kind, size in parts if kind == "bolt" and size]
             position = POSITION.search(clause)
-            bore = sizes[0] if sizes else 0 if position and size_relation(position[0]) == "smallest" else -2
+            bore = sizes[0] if sizes else 0 if position and size_relation(position[0]) == "smallest" else -3
     return pocket, bore

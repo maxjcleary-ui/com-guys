@@ -18,10 +18,16 @@ BOLTS = {
 }
 BOLT_REQUEST = re.compile(
     r"\b(?:(?P<metric>m\d+)(?:\s*[x×]\s*\d+)?\s+(?:bolt|screw)"
-    r"|(?P<relative>smaller|shorter)(?:\s+(?:bolt|screw)|\s+of the two (?:bolts|screws))"
-    r"|(?:bolt|screw)(?P<nearer>\s+(?:nearer|closest to|nearest to) the tray))\b\s+"
+    r"|(?P<relative>smaller|shorter|smallest|shortest)(?:\s+(?:bolt|screw)|\s+of the (?:two|three) (?:bolts|screws))"
+    r"|(?P<large>larger|longer|bigger|largest|longest|biggest)(?:\s+(?:bolt|screw)|\s+of the (?:two|three) (?:bolts|screws))"
+    r"|(?:bolt|screw)(?P<nearer>\s+(?:nearer|closer|closest to|nearest to) the tray)"
+    r"|(?:bolt|screw)(?P<farther>\s+(?:farther|further|farthest|furthest) from the tray)"
+    r"|(?P<only>(?:the|a)\s+(?:bolt|screw)))\b\s+"
     r"(?:in|inside|into|within)\s+(?:(?:its|the|a)\s+)?(?:matching\s+)?(?:hole|bore)\b"
 )
+# bore_request codes besides a metric size: 0 smallest, -1 nearest the tray, -2 largest, -3 the one moved in the
+# goal pictures (a single bolt, or "the bolt"), -4 farthest from the tray.
+SMALLEST, NEAREST_TRAY, LARGEST, GOAL_BOLT, FARTHEST_TRAY = 0, -1, -2, -3, -4
 
 
 def bore_request(instruction):
@@ -33,18 +39,29 @@ def bore_request(instruction):
         metric = int(size[1:])
         return metric if metric in BOLTS else None
     if match["relative"]:
-        return 0
+        return SMALLEST
+    if match["large"]:
+        return LARGEST
     if match["nearer"]:
-        return -1
+        return NEAREST_TRAY
+    if match["farther"]:
+        return FARTHEST_TRAY
+    if match["only"]:
+        return GOAL_BOLT
     return None
 
 
 def bolt_contours(current, goal):
     current = matched(current, goal)
+    # Judged current frames are JPEG quality 80 and goal frames 90: smooth both before differencing so block
+    # noise does not make speckle contours, and drop isolated specks with an opening.
+    current = cv2.GaussianBlur(current, (5, 5), 0)
+    goal = cv2.GaussianBlur(goal, (5, 5), 0)
     gray = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY).astype(np.int16)
     background = cv2.cvtColor(goal, cv2.COLOR_BGR2GRAY).astype(np.int16)
     mask = ((gray - background > 8) & (current.max(axis=2) - current.min(axis=2) < 48) & (gray > 50))
-    mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     return [c for c in contours if 65 < cv2.contourArea(c) < 2800]
 
@@ -156,9 +173,14 @@ def bolt_target(images, goal, request, exclude=None):
         metric = min(f[1] for f in fits)
         if metric_goal is not None and metric_goal != metric:
             return None
-    elif request == -1 and len({f[1] for f in fits}) > 1:
+    elif request == LARGEST and len({f[1] for f in fits}) > 1:
+        metric = max(f[1] for f in fits)
+        if metric_goal is not None and metric_goal != metric:
+            return None
+    elif request in (NEAREST_TRAY, FARTHEST_TRAY) and len({f[1] for f in fits}) > 1:
         tray = fixture[:2] + rotation @ [-.0735, 0.]
-        metric = min(fits, key=lambda value: np.linalg.norm(value[2][:2] - tray))[1]
+        pick = min if request == NEAREST_TRAY else max
+        metric = pick(fits, key=lambda value: np.linalg.norm(value[2][:2] - tray))[1]
         if metric_goal is not None and metric_goal != metric:
             return None
     elif metric_goal is None and request <= 0 and len({f[1] for f in fits}) == 1:
@@ -166,10 +188,8 @@ def bolt_target(images, goal, request, exclude=None):
         metric = fits[0][1]
     else:
         metric = metric_goal
-        if metric is None and request == -2 and len({f[1] for f in fits}) == 1:
-            metric = fits[0][1]  # one bolt in view and no goal vote: its own bore
-    matches = [f for f in fits if f[1] == metric]
-    if len(matches) != 1:
+    matches = sorted((f for f in fits if f[1] == metric), key=lambda f: f[0], reverse=True)
+    if not matches or (len(matches) > 1 and matches[0][0] - matches[1][0] < .06):
         return None
     _, _, center, axis = matches[0]
     return center, axis, targets[metric], metric
