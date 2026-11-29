@@ -113,3 +113,19 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
   refused by the cooldown. 48ba098 = 53f0a64 + fixture-align 164bd28 (bolt-to-bore) + stage-log commits; it lacks
   hidden-gen-2's nut fixes. Someone also moved `submit/overnight-0814` from 53f0a64 to 48ba098. Asked all sessions.
 - Next slot ~09:14: aa0da31 or better, submitted by this session only.
+
+## 08:14 run #295 = 48ba098 (submitted by this orchestrator) -> 14.01 (new best; was 13.16)
+
+- bolt_to_tray 99.82 (4/4); bolt_and_nut_to_fixture 4.06 (0/4: 7.50, 0.00, 8.74, 0.00); hidden 0.77 / 0.96 / 0.00 / 3.75.
+- Change: tray standing/leaning bolts (2fc9024), hidden-task grounding (d27c0b6), bolt-to-bore grip/release/bore fit
+  (164bd28), per-stage stdout log (7b969fc) + guard. Local test 100-107: 79.1 public vs 60.5 baseline.
+- Judged stage log (first time we can see inside a judged rep):
+  - rep 2 and rep 4: `approach->hold nut=no bolt=no` at step 0 -> side-camera perception found nothing; arm frozen.
+  - rep 1: nut pocket_align -> ... -> release -> retreat -> hold (bolt=no, so no bolt stage); nut off target, 7.5.
+  - rep 3: nut and bolt both completed every stage (grasp widths 0.357 / 0.217) and released, yet only 8.74:
+    both parts placed off target -> fixture/pocket/bore pose estimate wrong in the judged render.
+- Diagnosis: perception, not motion. Colour/brightness thresholds tuned on local CGL renders (fixture_blob b-r>32,
+  g-r>19, b>75; changed_part gray diff/chroma), plus the wider "eval" profile, break under the judged EGL renderer.
+  Hidden tasks (near 0) likely fail the same way.
+- Next (09:14 slot): perception robust to render differences (relative/adaptive colour thresholds, checked on
+  colour-jittered dev images), and never hold on a perception miss (retry relaxed, else nominal fixture prior).
