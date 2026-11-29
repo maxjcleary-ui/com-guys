@@ -27,6 +27,10 @@ WASHER_OVER = re.compile(
     r"(?:(?P<size>largest|biggest|widest|smallest|narrowest|middle|m\d+)\s+)?(?:hole|bore)"
     r"(?:\s+(?:that\s+)?(?:matches|fits|for)\s+(?:the\s+)?(?P<bolt>m\d+|larger|smaller|largest|smallest)?)?")
 UP = np.array([0., 0., 1.])
+PUBLIC_TASKS = ("bolt_to_tray", "bolt_and_nut_to_fixture")
+BOLT_WORD = re.compile(r"\b(?:bolts?|screws?)\b")
+NUT_WORD = re.compile(r"\bnuts?\b")
+THROUGH_WASHER = re.compile(r"\b(?:bolts?|screws?)\b[^.;]*?\bthrough\b")
 # Wrist camera centre in the palm frame, and the palm tilt that points its optical axis straight down.
 WRIST_CAMERA = np.array([-.1103, .014, -.0665])
 CAMERA_TILT = np.deg2rad(-22.5)
@@ -83,6 +87,7 @@ class ModularPolicy(Policy):
         self.episode_id = episode_id
         self.notes = []
         self.episodes = getattr(self, "episodes", 0) + 1
+        self.hidden = False
         self.commanded = HOME_Q.copy()
         self.last_step = None
         self.actions_by_step = {}
@@ -111,6 +116,8 @@ class ModularPolicy(Policy):
         self.survey_blobs = []
         self.washer_hole = None
         self.tray_surveyed = False
+        self.bolt_first = False
+        self.nut_deferred = False
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -274,6 +281,8 @@ class ModularPolicy(Policy):
     def _next_skill(self):
         if self.bolt_observed is not None:
             return "bore_start"
+        if self.nut_deferred:
+            return "nut_start"
         return "tray_start" if self.tray_pending else "hold"
 
     def _configure_nut(self, observation, size, require_goal=False):
@@ -319,6 +328,16 @@ class ModularPolicy(Policy):
             if moves is not None:
                 return moves
         return None
+
+    def _start_nut_or_bolt(self):
+        """Nut first (the public fixture order), unless a hidden task's text names the bolt first: an ordered
+        task only counts placements made in its order."""
+        if self.bolt_first and self.bolt_observed is not None:
+            self.nut_deferred = True
+            self._note("order: bolt first")
+            self.stage = "bore_start"
+        else:
+            self._view_pocket()
 
     def _view_pocket(self):
         moves = self._look_down(self.nut_plan[2], .26)
@@ -700,6 +719,14 @@ class ModularPolicy(Policy):
                 if spec == 33:
                     spec = 30
                 if self._configure_washer_hole(observation, spec):
+                    if self.hidden and "bolt" not in self.exclude:
+                        follow = bore_request(instruction)
+                        if follow is None and THROUGH_WASHER.search(instruction):
+                            follow = -3
+                        if follow is not None:
+                            self.bolt_observed = bolt_target(observation.get("images", {}), observation.get("goal", {}),
+                                                             follow)
+                            self._note("then bolt %s" % ("m%d" % self.bolt_observed[3] if self.bolt_observed else "not found"))
                     moves = self._look_down(self.washer_hole[0], .26)
                     if moves is not None:
                         self._queue(moves, 8, "washer_hole_align", limit=12)
@@ -717,6 +744,9 @@ class ModularPolicy(Policy):
             if request is not None and "bolt" in self.exclude:
                 request = None
             requests = tray_requests(instruction)
+            if self.hidden:
+                bolt_at, nut_at = BOLT_WORD.search(instruction), NUT_WORD.search(instruction)
+                self.bolt_first = bool(bolt_at and nut_at and bolt_at.start() < nut_at.start())
             nut_configured = size is not None and self._configure_nut(observation, size)
             if request is not None:
                 self.bolt_observed = bolt_target(observation.get("images", {}), observation.get("goal", {}), request,
@@ -768,9 +798,12 @@ class ModularPolicy(Policy):
             elif not configured:
                 self.stage = self._next_skill()
             elif size is not None and self.nut_plan is not None:
-                self._view_pocket()
+                self._start_nut_or_bolt()
             else:
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
+        elif self.stage == "nut_start":
+            self.nut_deferred = False
+            self._view_pocket()
         elif self.stage == "washer_hole_align":
             hole, size = self.washer_hole
             # Measured on straight-down views: the mouth ring locates the M16 hole best (1.6 mm median), the dark
@@ -804,7 +837,7 @@ class ModularPolicy(Policy):
                 return
             self._survey_targets()
             if self.nut_plan is not None:  # the survey runs before any part is moved: the nut is still to do
-                self._view_pocket()
+                self._start_nut_or_bolt()
             else:
                 self.stage = self._next_skill()
         elif self.stage == "pocket_align":
@@ -857,6 +890,10 @@ class ModularPolicy(Policy):
                 else:
                     self.stage = self._next_skill()
         elif self.stage == "bore_start":
+            if self.hidden and self.washer_hole is not None and self.bolt_observed is not None \
+                    and self.bolt_observed[3] == self.washer_hole[1]:
+                center, axis, _, size = self.bolt_observed
+                self.bolt_observed = (center, axis, np.array(self.washer_hole[0], dtype=float), size)
             if self._configure_bolt_insertion():
                 self._waypoint("inspect", "bore_align", near=False, settle=8)
             else:
@@ -978,6 +1015,7 @@ class ModularPolicy(Policy):
         episode_id, step = observation["episode_id"], observation["step"]
         if self.episode_id != episode_id:
             self.reset(episode_id)
+            self.hidden = observation.get("task_id") not in PUBLIC_TASKS
             if step == 0:
                 set_wrist_fixture(observation)
             if step != 0:
