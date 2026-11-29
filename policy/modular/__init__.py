@@ -296,6 +296,19 @@ class ModularPolicy(Policy):
         self.gripper = 1.
         return False
 
+    def _retry_tray(self):
+        """A tray nut or bolt was missed or slipped out: once, go back to home (out of the side views), perceive
+        the part again as it now lies, and pick it from there instead of holding. Returns False when no retry
+        is left. Call with the gripper already open."""
+        if (self.attempts >= 2 or self.tray_request is None
+                or not ((self.kind == "nut" and self.tray_nut_size is not None) or self.kind == "bolt")):
+            return False
+        self.tray_pending = [self.tray_request] + list(self.tray_pending or [])
+        self.tray_request = None
+        self.waypoints["home"] = self.motion.palm(HOME_Q)
+        self._waypoint("lift", "nut_rehome", near=True, settle=4)
+        return True
+
     def _retry_bolt(self, observation=None):
         """The bolt for the bore was lost (missed grasp, or it slipped out while being pulled off the fixture).
         Once per episode: open, lift, look down where it was and grasp it again as a lying bolt, instead of
@@ -626,14 +639,7 @@ class ModularPolicy(Policy):
             elif not self._grasped(observation):
                 self.gripper = 1.
                 retry = self.kind == "washer" and self.attempts < 2
-                if (self.kind == "nut" and self.tray_nut_size is not None and self.attempts < 2
-                        and self.tray_request is not None):
-                    # A missed nut has often been pushed over: look again from home and pick it as it now lies.
-                    self.tray_pending = [self.tray_request] + list(self.tray_pending or [])
-                    self.tray_request = None
-                    self.waypoints["home"] = self.motion.palm(HOME_Q)
-                    self._waypoint("lift", "nut_rehome", near=True, settle=4)
-                else:
+                if not self._retry_tray():
                     self._waypoint("lift", "top_grasp" if retry else finish, near=True, settle=8)
             elif self.kind == "bore" and "extract" in self.waypoints:
                 self._waypoint("extract", "extracted", near=True, settle=8)
@@ -652,7 +658,8 @@ class ModularPolicy(Policy):
                 return
             if not self._grasped(observation):
                 self.gripper = 1.
-                self.stage = finish
+                if not self._retry_tray():
+                    self.stage = finish
             elif self.kind == "bore":
                 self._transport_bolt()
             else:
