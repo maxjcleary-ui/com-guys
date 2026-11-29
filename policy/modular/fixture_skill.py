@@ -16,6 +16,8 @@ NUTS = {
 }
 HEX_ANGLES = np.arange(6) * np.pi / 3 + np.pi / 6
 HEX = np.column_stack((np.cos(HEX_ANGLES), np.sin(HEX_ANGLES))) / np.sqrt(3)
+POCKET_FLATS = {24: .041, 30: .051, 36: .060}
+POCKET_CHAMFER = .004
 NUT_REQUEST = re.compile(
     r"\b(?:m(\d+)\s+)?(?:hex(?:agonal)?\s+)?nut\s+(?:in|inside|into|within)\s+"
     r"(?:(?:the|its|a)\s+)?(?:matching\s+)?(?:hex(?:agonal)?\s+(?:pocket|socket|recess)|pocket)\b"
@@ -123,3 +125,34 @@ def fit_nuts(cameras, masks):
             if left > .50 and right > .61 and (metric not in fits or score > fits[metric][0]):
                 fits[metric] = score, center, fit.x[2]
     return fits
+
+
+def hex_outline_kernel(apothem, yaw):
+    """Unit-sum outline of a hexagon (1 px = 1 mm) whose flat normals point at yaw + k * 60 deg."""
+    radius = apothem * 2 / np.sqrt(3)
+    half = int(np.ceil(radius)) + 3
+    angles = yaw + np.pi / 6 + np.arange(6) * np.pi / 3
+    corners = np.column_stack((np.cos(angles), np.sin(angles))) * radius + half
+    kernel = np.zeros((2 * half + 1, 2 * half + 1), np.float32)
+    cv2.polylines(kernel, [np.round(corners * 8).astype(np.int32)], True, 1., 2, cv2.LINE_8, 3)
+    return kernel / kernel.sum()
+
+
+def fit_hex(patch, apothems, yaw_center, yaw_span, search):
+    """Fit a hexagon outline to a 121 x 121 top-down wrist patch (1 mm/px, centre at index 60).
+
+    Return (dx, dy, yaw, score): the hexagon centre offset in metres from the patch centre and the yaw of a
+    flat normal, or None. Detection only: no planning or control here."""
+    gray = cv2.GaussianBlur(cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY).astype(np.float32), (5, 5), 1.2)
+    edges = np.hypot(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3))
+    low, high = 60 - search, 61 + search
+    best = None
+    for yaw in yaw_center + np.deg2rad(np.arange(-yaw_span, yaw_span + .1, 1.)):
+        score = sum(cv2.filter2D(edges, -1, hex_outline_kernel(apothem, yaw), borderType=cv2.BORDER_CONSTANT)
+                    for apothem in apothems) / len(apothems)
+        _, peak, _, (x, y) = cv2.minMaxLoc(score[low:high, low:high])
+        if best is None or peak > best[3]:
+            best = ((x + low - 60) * .001, (y + low - 60) * .001, yaw, peak)
+    if best is None or best[3] < 4. * np.median(edges) + 2.:
+        return None
+    return best
