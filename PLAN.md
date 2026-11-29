@@ -37,10 +37,13 @@ All three commands run outside the Bash sandbox (port binding and CGL rendering 
 
     (cd $C/engine && MUJOCO_GL=cgl .venv/bin/python -m rc_engine --port $EP)              # the given engine
     (cd $R && RC_WEIGHTS_DIR=$R/policy/modular PYTHONPATH=$R:$R/rc_sdk \
-       /private/tmp/claude-501/evalenv/bin/python -m rc_sdk --port $PP)                    # your policy, rc_sdk server
+       /private/tmp/claude-501/judgedenv/bin/python -m rc_sdk --port $PP)                  # your policy, rc_sdk server
     (cd $C/runner && .venv/bin/python -m rc_runner.practice --engine http://127.0.0.1:$EP \
        --policy http://127.0.0.1:$PP --tasks bolt_to_tray,bolt_and_nut_to_fixture --seeds <split> --judged)
 
+Policy Python = `/private/tmp/claude-501/judgedenv` (07:35): Python 3.12 + the judged image's pins (numpy 2.2.6, scipy 1.18.1,
+opencv-contrib 4.13.0.92, pillow 13.0.0, mujoco 4.0.1). The older evalenv (numpy 2.4.6, scipy 1.17.1, opencv 5.1) is
+NOT the judged stack: 44fada0 scored fixture 6/8 locally on it but 0/4 judged (#227).
 Restart the policy server after every code change. Report per task: successes, mean points, protective stops
 (must be 0), from the runner's JSON. Same seeds for baseline and candidate; a gain counts only if it holds
 across seeds.
