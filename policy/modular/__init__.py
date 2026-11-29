@@ -139,7 +139,8 @@ class ModularPolicy(Policy):
             away = np.zeros(3)
             drop_height = .128 + stand_grip(size)
         else:
-            grip = part.center.copy()
+            # Grip at mid-bolt, moved toward the tip so the pads keep 4 cm off the head (0 for the M30x100).
+            grip = part.center - max(0., .04 - .5 * (length - head_height)) * part.axis
             level = np.r_[part.axis[:2], 0.]
             # Fingers close across the lean plane, parallel to the block face; lift away from the face.
             choices = [unit(level)]
