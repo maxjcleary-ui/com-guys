@@ -13,7 +13,7 @@ from .grounding import LEAVE, SEAT, STACK, TRAY, excluded_kinds, fixture_request
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
 from .upright import refine_standing, stand_grip, upright_bolt
-from .vision import set_wrist_fixture
+from .vision import TRAY_FLOOR, Part, Scene, set_wrist_fixture
 from .vision import (CAMERAS, FIXTURE_BOXES, TRAY_CENTER, Camera, decode, localize_fixture, perceive,
                      refine_round_part, refine_washer, retry_balanced, unit, yaw_matrix)
 from .diag import explain
@@ -110,6 +110,7 @@ class ModularPolicy(Policy):
         self.survey_need = None
         self.survey_blobs = []
         self.washer_hole = None
+        self.tray_surveyed = False
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -325,7 +326,7 @@ class ModularPolicy(Policy):
             return self._view_nut()
         self._queue(moves, 8, "pocket_align", limit=12)
 
-    def _start_survey(self, observation, nut_size, bolt_request):
+    def _start_survey(self, observation, nut_size, bolt_request, tray=False):
         """Side cameras missed a part. Look straight down from high over the parts' side of the table instead."""
         try:
             cameras = [Camera(*args) for args in CAMERAS]
@@ -336,7 +337,7 @@ class ModularPolicy(Policy):
         if fixture is None:
             self._note("survey skipped: no fixture fit")
             return False
-        self.survey_need = {"nut": nut_size, "bolt": bolt_request, "fixture": fixture}
+        self.survey_need = {"nut": nut_size, "bolt": bolt_request, "fixture": fixture, "tray": tray}
         self.survey_blobs = []
         moves = self._look_down(*SURVEY_POINTS[0])
         if moves is None:
@@ -409,6 +410,69 @@ class ModularPolicy(Policy):
                 self.bolt_observed = (center, axis, bore, size)
                 self._note("survey bolt m%d at %.3f,%.3f" % (size, *b["xy"]))
         self.survey_need = None
+
+    def _survey_tray_target(self):
+        """Pick the part a tray request names from the wrist survey, when the side cameras could not."""
+        need, self.survey_need = self.survey_need, None
+        fixture = need["fixture"]
+        rotation = yaw_matrix(fixture[2])
+        tray = np.r_[fixture[:2] + rotation @ TRAY_CENTER, TRAY_FLOOR]
+        loose = []
+        for blob in self.survey_blobs:
+            local = (blob["xy"] - fixture[:2]) @ rotation
+            if blob["cut"] or (abs(local[0]) < .14 and abs(local[1]) < .13):
+                continue  # on the fixture or already in the tray
+            if not any(np.linalg.norm(blob["xy"] - other["xy"]) < .02 for other in loose):
+                loose.append(blob)
+        self._note("tray survey: " + " ".join("%.0fx%.0f/%.0f@%.3f,%.3f" % (b["long"], b["short"], b["area"], *b["xy"])
+                                            for b in loose))
+        bolts = [(min(BOLT_SPAN, key=lambda m: abs(b["long"] - BOLT_SPAN[m] - 3.)), b) for b in loose
+                 if b["long"] / b["short"] > 1.9 and b["long"] > 45]
+        bolts = [(m, b) for m, b in bolts if BOLT_AREAS[m][0] <= b["area"] <= BOLT_AREAS[m][1]
+                 and abs(b["long"] - BOLT_SPAN[m] - 3.) < 14.]
+        rounds = [b for b in loose if b["long"] / b["short"] <= 1.6 and b["area"] >= 950]
+        nuts = [(m, b) for b in rounds for m, (low, high) in NUT_AREAS.items() if low <= b["area"] <= high]
+        washers = [b for b in rounds if 2300 <= b["area"] <= 3500 and 52 <= b["long"] <= 68]
+        for request in list(self.tray_pending or []):
+            kind, size = request[0], request[1]
+            if kind is not None and kind in self.exclude:
+                continue
+            pick = None
+            if kind == "bolt":
+                options = [c for c in bolts if size is None or c[0] == size]
+                pick = ("bolt", *options[0]) if len(options) == 1 else None
+            elif kind == "nut":
+                options = [c for c in nuts if size is None or c[0] == size]
+                pick = ("nut", *options[0]) if len(options) == 1 else None
+            elif kind == "washer":
+                pick = ("washer", 33, washers[0]) if len(washers) == 1 else None
+            elif len([b for b in loose if b["area"] >= 950]) == 1:
+                # An unnamed part: only when exactly one loose part is on the table.
+                if bolts and "bolt" not in self.exclude:
+                    pick = ("bolt", *bolts[0])
+                elif nuts and nuts[0][0] != 36 and "nut" not in self.exclude:
+                    pick = ("nut", *nuts[0])
+                elif washers and "washer" not in self.exclude:
+                    pick = ("washer", 33, washers[0])
+            if pick is None:
+                continue
+            kind, size, blob = pick
+            if kind == "bolt":
+                part = Part("bolt", np.r_[blob["xy"], TABLE_Z + .020 * BOLTS[size][3] / .046],
+                            np.array([np.cos(blob["yaw"]), np.sin(blob["yaw"]), 0.]))
+            elif kind == "nut":
+                part = Part("nut", np.r_[blob["xy"], TABLE_Z + NUTS[size][1] / 2], np.array([0., 1., 0.]))
+            else:
+                part = Part("washer", np.r_[blob["xy"], TABLE_Z + .0025], np.array([1., 0., 0.]))
+            self.scene = Scene(part, tray, np.r_[rotation[:, 1], 0.])
+            self.tray_request = request
+            self.tray_pending = [r for r in self.tray_pending if r != request]
+            self.tray_nut_size = size if kind == "nut" else None
+            self.bolt_size = size if kind == "bolt" else 30
+            self._note("tray survey picked %s m%d at %.3f,%.3f" % (kind, size, *blob["xy"]))
+            if self._plan_tray():
+                return True
+        return False
 
     def _topple_nut(self, center, axis_yaw):
         """Knock a nut that stands on one of its flats onto a face: sweep the closed fingers through it
@@ -731,6 +795,13 @@ class ModularPolicy(Policy):
                 self._queue(moves, 6, "survey_b", limit=12)
         elif self.stage == "survey_b":
             self.survey_blobs += survey(observation["images"]["wrist"], observation["proprio"])
+            if self.survey_need.get("tray"):
+                if self._survey_tray_target():
+                    self._waypoint("approach", "top_grasp", near=False, settle=6)
+                else:
+                    self.tray_pending = None
+                    self.stage = "hold"
+                return
             self._survey_targets()
             if self.nut_plan is not None:  # the survey runs before any part is moved: the nut is still to do
                 self._view_pocket()
@@ -767,6 +838,11 @@ class ModularPolicy(Policy):
             self._view_nut()
         elif self.stage == "tray_start":
             target = tray_target(observation["images"], observation["goal"], self.tray_pending, self.exclude)
+            if target is None and not self.tray_surveyed and self.gripper == 1.:
+                # The side cameras did not find the part: look for it from the wrist camera once.
+                self.tray_surveyed = True
+                if self._start_survey(observation, None, None, tray=True):
+                    return
             if target is None:
                 self.tray_pending = None
                 self.stage = "hold"
