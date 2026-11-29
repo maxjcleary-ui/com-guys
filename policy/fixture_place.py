@@ -156,6 +156,7 @@ def plan_held_keypoint_path(
     cfg: PlaceConfig = PlaceConfig(),
     *,
     interaction: bool = False,
+    min_keypoint_z: float | None = None,
 ) -> HeldKeypointPlan:
     """Preflight a held-part path before moving.
 
@@ -188,6 +189,10 @@ def plan_held_keypoint_path(
                 min_wrist_z=TABLE_Z + (0.12 if interaction else 0.16),
             ):
                 return HeldKeypointPlan(False, f"clearance[{i}]")
+            if min_keypoint_z is not None:
+                p_t, r_t = fk_tool0(q)
+                if float((p_t + r_t @ kp_tool)[2]) < min_keypoint_z:
+                    return HeldKeypointPlan(False, f"keypoint_low[{i}]")
         qs.append(q_goal)
         q_prev = q_goal
     return HeldKeypointPlan(

@@ -25,6 +25,7 @@ import policy.wrist_active_stereo  # torch before MuJoCo/osmesa
 from policy.fixture_place import (
     BLOCK_TOP_LOCAL_Z,
     BOLT_BORE_DESCENT_Z_OFFSETS_M,
+    HeldKeypointPlan,
     HeldPart,
     PlaceConfig,
     PlaceResult,
@@ -37,6 +38,10 @@ from policy.fixture_scene import BORE_M16_LOCAL
 from policy.wrist_grasp_executor import execute_safe_grasp, solve_tool0_ik
 from policy.wrist_kinematics import TABLE_Z, fk_tool0
 from rc_engine.tasks.tabletop import TabletopEnv
+
+BOTTLENECK_HEIGHTS_M = (0.04, 0.06, 0.08)  # bolt tip above bore top
+N_YAW = 24
+DESCENT_Z_M = (0.030, 0.010, -0.010)  # fixture-local tip heights above bore top
 from tools import benchmark_fixture_stage as B
 
 
@@ -132,43 +137,79 @@ def main() -> int:
         fixture_xy, fixture_yaw, bottleneck_local
     )
 
+    # MT3 alignment: the M16 bore is axisymmetric, so tool yaw about world z is a
+    # free DOF.  Search yaw x bottleneck height; tool pose comes from the tracked
+    # tip-in-tool transform; keep the feasible candidate closest to current joints.
     tracked_tip = held.keypoint_world("tip", q_pivot)
     assert tracked_tip is not None
-    lift_tip = tracked_tip.copy()
-    lift_tip[2] = max(lift_tip[2], bottleneck_base[2])
-
-    # Preflight both alignment and interaction before either moves.
-    align_targets = [lift_tip, bottleneck_base]
-    align_plan = plan_held_keypoint_path(
-        q_pivot, held, "tip", align_targets, r_hold, cfg, interaction=False
-    )
-    descent_local = [
-        np.array(
-            [
-                BORE_M16_LOCAL[0],
-                BORE_M16_LOCAL[1],
-                BLOCK_TOP_LOCAL_Z + z_offset,
-            ]
-        )
-        for z_offset in BOLT_BORE_DESCENT_Z_OFFSETS_M[1:]
-    ]
-    descent_targets = [
-        fixture_local_xyz_to_base(fixture_xy, fixture_yaw, p)
-        for p in descent_local
-    ]
-    descent_plan = (
-        plan_held_keypoint_path(
-            align_plan.q_waypoints[-1],
-            held,
-            "tip",
-            descent_targets,
-            r_hold,
-            cfg,
-            interaction=True,
-        )
-        if align_plan.safe
-        else None
-    )
+    tip_in_tool = np.asarray(held.keypoints_tool0["tip"], dtype=float)
+    block_top_z = TABLE_Z + BLOCK_TOP_LOCAL_Z
+    candidates: list[dict] = []
+    best = None
+    for h in BOTTLENECK_HEIGHTS_M:
+        bl = np.array([BORE_M16_LOCAL[0], BORE_M16_LOCAL[1], BLOCK_TOP_LOCAL_Z + h])
+        bb = fixture_local_xyz_to_base(fixture_xy, fixture_yaw, bl)
+        d_base = [
+            fixture_local_xyz_to_base(
+                fixture_xy, fixture_yaw,
+                np.array([BORE_M16_LOCAL[0], BORE_M16_LOCAL[1], BLOCK_TOP_LOCAL_Z + z]),
+            )
+            for z in DESCENT_Z_M if z < h
+        ]
+        lift_tip = np.array([tracked_tip[0], tracked_tip[1], bb[2]])
+        for k in range(N_YAW):
+            yaw = 2 * np.pi * k / N_YAW
+            r_c = Rotation.from_rotvec([0.0, 0.0, yaw]).as_matrix() @ r_hold
+            lp = plan_held_keypoint_path(q_pivot, held, "tip", [lift_tip], r_c, cfg)
+            tp = (
+                plan_held_keypoint_path(
+                    lp.q_waypoints[-1], held, "tip", [bb], r_c, cfg,
+                    min_keypoint_z=block_top_z + 0.02,
+                )
+                if lp.safe else None
+            )
+            dpl = (
+                plan_held_keypoint_path(
+                    tp.q_waypoints[-1], held, "tip", d_base, r_c, cfg, interaction=True
+                )
+                if tp is not None and tp.safe else None
+            )
+            ok = dpl is not None and dpl.safe
+            reason = (
+                "ok" if ok else
+                f"lift:{lp.reason}" if not lp.safe else
+                f"transfer:{tp.reason}" if not tp.safe else
+                f"descent:{dpl.reason}"
+            )
+            dist = float(np.linalg.norm(tp.q_waypoints[-1] - q_pivot)) if ok else None
+            candidates.append(dict(
+                height_mm=round(1000 * h), yaw_deg=round(float(np.degrees(yaw)), 1),
+                feasible=ok, reason=reason, joint_dist_rad=dist,
+            ))
+            if ok and (best is None or dist < best["dist"]):
+                best = dict(
+                    dist=dist, h=h, yaw=yaw, bl=bl, bb=bb, d_base=d_base,
+                    plan=HeldKeypointPlan(
+                        True, "ok", lp.q_waypoints + tp.q_waypoints,
+                        lp.targets_base + tp.targets_base,
+                        max(lp.max_ik_pos_err_m, tp.max_ik_pos_err_m),
+                        max(lp.max_ik_rot_err_rad, tp.max_ik_rot_err_rad),
+                    ),
+                    dplan=dpl,
+                )
+    if best is not None:
+        bottleneck_local, bottleneck_base = best["bl"], best["bb"]
+        descent_targets, align_plan, descent_plan = best["d_base"], best["plan"], best["dplan"]
+    else:
+        bottleneck_local = np.array([BORE_M16_LOCAL[0], BORE_M16_LOCAL[1], BLOCK_TOP_LOCAL_Z + 0.06])
+        bottleneck_base = fixture_local_xyz_to_base(fixture_xy, fixture_yaw, bottleneck_local)
+        descent_targets = [bottleneck_base]
+        align_plan = HeldKeypointPlan(False, "no_feasible_yaw_height_candidate")
+        descent_plan = None
+    reason_counts: dict[str, int] = {}
+    for c in candidates:
+        key = c["reason"].split("(")[0]
+        reason_counts[key] = reason_counts.get(key, 0) + 1
 
     align_ok = interaction_ok = False
     align_reason = align_plan.reason
@@ -225,6 +266,16 @@ def main() -> int:
             )
             if descent_plan is not None
             else None
+        ),
+        tip_in_tool0_m=tip_in_tool.tolist(),
+        tip_in_tool0_norm_m=float(np.linalg.norm(tip_in_tool)),
+        yaw_search=dict(
+            n_candidates=len(candidates),
+            n_feasible=sum(c['feasible'] for c in candidates),
+            reason_counts=reason_counts,
+            chosen=(dict(height_mm=round(1000 * best['h']), yaw_deg=float(np.degrees(best['yaw'])),
+                         joint_dist_rad=best['dist']) if best else None),
+            candidates=candidates,
         ),
         alignment=dict(ok=align_ok, reason=align_reason),
         interaction=dict(ok=interaction_ok, reason=interaction_reason),
