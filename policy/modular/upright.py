@@ -65,3 +65,41 @@ def upright_bolt(cameras, current, goals, fixture, lying, size=DEFAULT_SIZE):
             return lying
         return Part("bolt", center, axis, "leaning")
     return lying
+
+
+def refine_standing(image, proprio, grasp, size=DEFAULT_SIZE):
+    """The shank tip's xy from the wrist view: a bright disc at the tip's height.
+
+    In a wrist patch at tip height the tip end is a true circle; the shank and head below it smear toward
+    the camera, so that side of the surround is left out of the contrast.
+    """
+    from scipy.spatial.transform import Rotation
+
+    from .vision import wrist_patch
+
+    diameter, length, head_height = BOLTS[size][:3]
+    tip = np.r_[grasp[:2], TABLE_Z + head_height + length]
+    patch = wrist_patch(image, proprio, tip, tip[2])
+    if patch is None:
+        return None
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    rotation = Rotation.from_quat(proprio["ee_quat"], scalar_first=True).as_matrix()
+    camera = (np.asarray(proprio["ee_pos"]) + rotation @ [-.1103, .014, -.0665])[:2]
+    toward = camera - tip[:2]
+    if np.linalg.norm(toward) < .01:
+        return None
+    toward = toward / np.linalg.norm(toward)
+    r = 500 * diameter
+    v, u = np.mgrid[-32:33, -32:33].astype(float)
+    radius = np.hypot(u, v)
+    along = u * toward[0] + v * toward[1]
+    across = np.abs(u * toward[1] - v * toward[0])
+    disc = radius <= r - 2
+    ring = (radius >= r + 3) & (radius <= r + 9) & ((along < 0) | (across > r + 2))
+    kernel = disc.astype(np.float32) / disc.sum() - ring.astype(np.float32) / ring.sum()
+    score = cv2.filter2D(gray, -1, kernel)
+    roi = score[30:91, 30:91]
+    _, peak, _, (j, i) = cv2.minMaxLoc(roi)
+    if peak < 35:
+        return None
+    return np.r_[tip[:2] + [(j - 30) * .001, (i - 30) * .001], grasp[2]]
