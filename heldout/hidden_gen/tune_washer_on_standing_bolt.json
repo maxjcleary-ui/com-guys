@@ -1,0 +1,54 @@
+{
+ "task_id": "hg_tune_washer_on_standing_bolt",
+ "kind": "tabletop",
+ "visibility": "public",
+ "description": "HG tune. Washer over a standing M30 bolt's shank.",
+ "instructions": [
+  "Put the washer onto the standing bolt.",
+  "Slide the washer over the upright bolt.",
+  "Place the washer on the bolt that is standing up."
+ ],
+ "parts": [
+  {
+   "id": "bolt",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.74,
+     -0.2
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30,
+    "pose": {
+     "standing": 1
+    }
+   }
+  },
+  {
+   "id": "washer",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.62,
+     -0.38
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "washer",
+   "on": "bolt"
+  }
+ ]
+}
