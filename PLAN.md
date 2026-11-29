@@ -25,12 +25,35 @@ Hidden tasks (75% of total, weight 1.5 each): ~0.
 
 ## Evaluation protocol (every approach reports this, against the baseline)
 
-- Engine: `/Users/christian/reality-check/reality-check-contestants` (pack a4979fc). Python:
-  `/private/tmp/claude-501/evalenv/bin/python` (mujoco 4.0.1, scipy, opencv). Rendering needs
-  `MUJOCO_GL=cgl` and must run outside the Bash sandbox (CGL needs a CoreGraphics connection).
-- `tools/eval_modular.py --pack <engine dir> --task <task> --seeds 0 1 2 3 4 5 6 7` (add `--task-file` for
-  held-out tasks). Report per task: successes/8, mean score, protective stops (must be 0).
-- Same seeds for baseline and candidate. A gain counts only if it holds across seeds, not one lucky run.
+Use the organizers' harness as given: their engine plus `rc_runner.practice`. Do not write a new harness and
+do not edit anything in the contestant pack. (`tools/eval_modular.py` is a quick debug aid only; reported
+numbers come from the given harness.)
+
+C=/Users/christian/reality-check/reality-check-contestants, R=<your policy clone>, ports per session below.
+All three commands run outside the Bash sandbox (port binding and CGL rendering are blocked inside it).
+
+    (cd $C/engine && MUJOCO_GL=cgl .venv/bin/python -m rc_engine --port $EP)              # the given engine
+    (cd $R && RC_WEIGHTS_DIR=$R/policy/modular PYTHONPATH=$R:$R/rc_sdk \
+       /private/tmp/claude-501/evalenv/bin/python -m rc_sdk --port $PP)                    # your policy, rc_sdk server
+    (cd $C/runner && .venv/bin/python -m rc_runner.practice --engine http://127.0.0.1:$EP \
+       --policy http://127.0.0.1:$PP --tasks bolt_to_tray,bolt_and_nut_to_fixture --seeds <split> --judged)
+
+Restart the policy server after every code change. Report per task: successes, mean points, protective stops
+(must be 0), from the runner's JSON. Same seeds for baseline and candidate; a gain counts only if it holds
+across seeds.
+
+Ports: orchestrator 8090/8080, tray-robust 8091/8081, fixture-align 8092/8082, hidden-gen 8093/8083,
+vla 8094/8084.
+
+## Data split (do not mix)
+
+| Split | What | Use |
+|---|---|---|
+| dev | engine seeds 0-7, both public tasks | debugging, tuning allowed |
+| test | engine seeds 100-107, both public tasks | the reported comparison only; never tune on it |
+| train | engine seeds 1000+ (scripted-policy rollouts, journals) | VLA / learned-model data only |
+| video benchmark | `/Users/christian/reality-check/videos/bolt_to_tray_s0.mp4` (seed 0, fail, 1200 frames), `bolt_to_tray_s2.mp4` (seed 2, success, 269 frames); 1920x360 = left/wrist/right 640x360 tiles, 20 fps | benchmark and visual reference only, never training |
+| held-out tasks | task files written by hidden-gen (instruction and layout variants) | generalisation check; split train/test by task file |
 
 ## Approaches (parallel, one session each, branch `exp/<name>` off `overnight/v3`)
 
