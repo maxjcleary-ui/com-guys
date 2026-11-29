@@ -611,6 +611,21 @@ class ModularPolicy(Policy):
         elif self.stage == "retreat":
             self._waypoint("retreat", finish, near=True, settle=6)
 
+    def _log_stage(self, observation, before):
+        """One line per stage change to stdout: the judged run shows public-task output, so this says where a
+        judged repetition stopped (the local CGL renderer is not the judged EGL one). Diagnostics only."""
+        extra = ""
+        if before == "approach":
+            extra = (f" nut={'yes' if self.nut_plan is not None else 'no'}"
+                     f" bolt={'yes' if self.bolt_observed is not None else 'no'}")
+        elif self.kind == "bore" and getattr(self, "bolt_target", None) is not None and before in ("bolt_align", "bore_align"):
+            extra = (f" bolt_xy={np.round(self.bolt_target[0][:2], 3).tolist()}"
+                     f" bore={None if self.bore_refined is None else np.round(self.bore_refined[:2], 3).tolist()}")
+        elif self.kind == "nut" and self.nut_plan is not None and before in ("pocket_align", "nut_align"):
+            extra = f" nut_xy={np.round(self.nut_plan[0][:2], 3).tolist()} pocket={np.round(self.nut_plan[2][:2], 3).tolist()}"
+        print(f"[policy] ep={str(self.episode_id)[:8]} step={observation['step']} {before}->{self.stage} "
+              f"kind={self.kind} grip={float(observation['proprio']['gripper']):.3f}{extra}", flush=True)
+
     def act(self, observation):
         episode_id, step = observation["episode_id"], observation["step"]
         if self.episode_id != episode_id:
@@ -623,7 +638,10 @@ class ModularPolicy(Policy):
             self.pending = []
             self.stage = "hold"
         if not self.pending:
+            before = self.stage
             self._advance(observation)
+            if self.stage != before:
+                self._log_stage(observation, before)
         if self.pending:
             actions, self.pending = self.pending[:self.limit], self.pending[self.limit:]
         else:
