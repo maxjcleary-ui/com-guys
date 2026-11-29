@@ -55,3 +55,19 @@ Fix driven by the tune freezes: a single nut that fits several size templates wi
 | tune_nut_to_tray | success | fail | 49.3 (0) |
 | tune_bolt_and_nut_to_tray | fail, 7.5 | fail, 7.5 | 7.5 (3.75) |
 Confound: env changed with the code. Test split not yet run on 32c9f39.
+
+## exp/hidden-gen-4 311f403 (164bd28 fixture-align + nut freeze fixes), policy env: judgedenv, engine 8093 verified
+
+Public TEST seeds 100-107: total 79.1, 0 protective stops (end_reason/failure_code null on all 16).
+- bolt_to_tray 8/8, mean 98.7
+- bolt_and_nut_to_fixture 6/8, mean 59.6 (seeds 100, 103 fail at 7.5)
+
+Held-out TEST split, seeds 0-1: 6/10, harness total 56.5 (53f0a64 on evalenv: 4/10, 31.4), 0 protective stops.
+| Test task | s0 | s1 | Score (53f0a64) |
+|---|---|---|---|
+| test_fastener_to_tray | success | success | 98.7 (49.5) |
+| test_larger_bolt_to_tray | fail (frozen) | fail (frozen) | 0 (0) |
+| test_nut_hex_and_washer_tray | success | fail, 7.5 | 44.4 (7.5) |
+| test_ring_to_bin_leave_nut | success | success | 100.1 (100.1) |
+| test_bolt_to_bore | success | fail | 39.1 (0) |
+Code and env both changed versus 53f0a64; not a clean A/B of any single change.
