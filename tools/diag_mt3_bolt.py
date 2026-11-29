@@ -25,17 +25,19 @@ import policy.wrist_active_stereo  # torch before MuJoCo/osmesa
 from policy.fixture_place import (
     BLOCK_TOP_LOCAL_Z,
     BOLT_BORE_DESCENT_Z_OFFSETS_M,
+    HeldKeypointPlan,
     HeldPart,
     PlaceConfig,
     PlaceResult,
     _Mover,
+    _min_joint_slack,
     execute_held_keypoint_plan,
     fixture_local_xyz_to_base,
-    plan_held_keypoint_path,
+    plan_held_keypoint_path_yaw_sweep,
 )
 from policy.fixture_scene import BORE_M16_LOCAL
 from policy.wrist_grasp_executor import execute_safe_grasp, solve_tool0_ik
-from policy.wrist_kinematics import TABLE_Z, fk_tool0
+from policy.wrist_kinematics import JOINT_LOWER, JOINT_UPPER, TABLE_Z, fk_tool0
 from rc_engine.tasks.tabletop import TabletopEnv
 from tools import benchmark_fixture_stage as B
 
@@ -137,11 +139,11 @@ def main() -> int:
     lift_tip = tracked_tip.copy()
     lift_tip[2] = max(lift_tip[2], bottleneck_base[2])
 
-    # Preflight both alignment and interaction before either moves.
+    # Preflight both alignment and interaction before either moves. The bore is
+    # axisymmetric, so one preflight sweeps tool yaw about the hole axis across
+    # the combined hover->full-depth target chain and keeps the candidate with
+    # the most joint-limit slack.
     align_targets = [lift_tip, bottleneck_base]
-    align_plan = plan_held_keypoint_path(
-        q_pivot, held, "tip", align_targets, r_hold, cfg, interaction=False
-    )
     descent_local = [
         np.array(
             [
@@ -150,25 +152,34 @@ def main() -> int:
                 BLOCK_TOP_LOCAL_Z + z_offset,
             ]
         )
-        for z_offset in BOLT_BORE_DESCENT_Z_OFFSETS_M[1:]
+        for z_offset in BOLT_BORE_DESCENT_Z_OFFSETS_M
+        if z_offset < 0.05
     ]
     descent_targets = [
         fixture_local_xyz_to_base(fixture_xy, fixture_yaw, p)
         for p in descent_local
     ]
-    descent_plan = (
-        plan_held_keypoint_path(
-            align_plan.q_waypoints[-1],
-            held,
-            "tip",
-            descent_targets,
-            r_hold,
-            cfg,
-            interaction=True,
-        )
-        if align_plan.safe
-        else None
+    preinsert_zs = tuple(
+        TABLE_Z + BLOCK_TOP_LOCAL_Z + h for h in (0.05, 0.08, 0.12)
     )
+    sweep = plan_held_keypoint_path_yaw_sweep(
+        q_pivot, held, "tip", align_targets + descent_targets, r_hold, cfg,
+        interaction_from_index=len(align_targets),
+        yaw_after_index=0,
+        height_target_index=1,
+        target_zs=preinsert_zs,
+    )
+    align_plan, descent_plan = sweep, None
+    if sweep.safe:
+        n_align = len(sweep.q_waypoints) - len(descent_targets)
+        align_plan = HeldKeypointPlan(
+            True, "ok", sweep.q_waypoints[:n_align], sweep.targets_base[:n_align],
+            sweep.max_ik_pos_err_m, sweep.max_ik_rot_err_rad,
+        )
+        descent_plan = HeldKeypointPlan(
+            True, "ok", sweep.q_waypoints[n_align:], sweep.targets_base[n_align:],
+            sweep.max_ik_pos_err_m, sweep.max_ik_rot_err_rad,
+        )
 
     align_ok = interaction_ok = False
     align_reason = align_plan.reason
@@ -208,13 +219,26 @@ def main() -> int:
             jaw_holding_at_lift=bool(gres.jaw_holding_at_lift),
             gripper_at_lift=float(gres.gripper_at_lift),
         ),
-        pivot=dict(ok=pivot_ok, reason=pivot_reason, angle_deg=np.degrees(angle)),
+        pivot=dict(
+            ok=pivot_ok, reason=pivot_reason, angle_deg=np.degrees(angle),
+            q_rad=q_pivot.tolist(),
+            elbow_slack_rad=float(min(q_pivot[2] - JOINT_LOWER[2], JOINT_UPPER[2] - q_pivot[2])),
+        ),
         fixture_oracle=dict(xy=fixture_xy.tolist(), yaw=fixture_yaw),
         bottleneck_fixture_local=bottleneck_local.tolist(),
         bottleneck_base=bottleneck_base.tolist(),
         alignment_preflight=dict(
             safe=align_plan.safe,
             reason=align_plan.reason,
+            yaw_deg=None if sweep.yaw_rad is None else float(np.rad2deg(sweep.yaw_rad)),
+            preinsert_height_m=(
+                float(align_plan.targets_base[-1][2] - TABLE_Z - BLOCK_TOP_LOCAL_Z)
+                if sweep.safe else None
+            ),
+            min_joint_slack_deg=(
+                float(np.rad2deg(min(_min_joint_slack(q) for q in sweep.q_waypoints)))
+                if sweep.safe else None
+            ),
             max_ik_pos_err_mm=1000 * align_plan.max_ik_pos_err_m,
         ),
         interaction_preflight=(

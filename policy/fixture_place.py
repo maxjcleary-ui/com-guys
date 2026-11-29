@@ -131,6 +131,169 @@ class HeldKeypointPlan:
     targets_base: tuple[np.ndarray, ...] = ()
     max_ik_pos_err_m: float = 0.0
     max_ik_rot_err_rad: float = 0.0
+    yaw_rad: float | None = None
+
+
+def _rmat_z(angle: float) -> np.ndarray:
+    c, s = math.cos(float(angle)), math.sin(float(angle))
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=float)
+
+
+def _min_joint_slack(q: np.ndarray) -> float:
+    q = np.asarray(q, dtype=float)
+    return float(np.minimum(q - JOINT_LOWER, JOINT_UPPER - q).min())
+
+
+def _joint_limit_detail(q: np.ndarray) -> str:
+    q = np.asarray(q, dtype=float)
+    over = np.where(q < JOINT_LOWER)[0].tolist() + np.where(q > JOINT_UPPER)[0].tolist()
+    i = int(over[0]) if over else int(np.argmin(np.minimum(q - JOINT_LOWER, JOINT_UPPER - q)))
+    return (
+        f"joint_limit[i={i} q={q[i]:+.4f} "
+        f"range=({JOINT_LOWER[i]:+.4f},{JOINT_UPPER[i]:+.4f}) "
+        f"excess={max(JOINT_LOWER[i] - q[i], q[i] - JOINT_UPPER[i]) * 1000:+.2f}mrad] "
+        f"q={q.tolist()} q_min={JOINT_LOWER.tolist()} q_max={JOINT_UPPER.tolist()}"
+    )
+
+
+def _solve_keypoint_ik(
+    held: HeldPart,
+    keypoint: str,
+    target_base: np.ndarray,
+    rot_tool0: np.ndarray,
+    q_init: np.ndarray,
+) -> tuple[np.ndarray, float, float]:
+    kp_tool = np.asarray(held.keypoints_tool0[keypoint], dtype=float)
+    tool_target = np.asarray(target_base, dtype=float) - np.asarray(rot_tool0) @ kp_tool
+    return solve_tool0_ik(tool_target, rot_tool0, q_init)
+
+
+def _check_ik_and_limits(
+    q_goal: np.ndarray,
+    ep: float,
+    er: float,
+    i: int,
+    cfg: PlaceConfig,
+) -> str | None:
+    if ep > cfg.max_ik_pos_err_m or er > cfg.max_ik_rot_err_rad:
+        return f"ik[{i}](pos={ep*1000:.1f}mm,rot={np.rad2deg(er):.1f}deg)"
+    if np.any(q_goal < JOINT_LOWER) or np.any(q_goal > JOINT_UPPER):
+        return _joint_limit_detail(q_goal)
+    return None
+
+
+def _check_path_clearance(
+    q_prev: np.ndarray,
+    q_goal: np.ndarray,
+    i: int,
+    cfg: PlaceConfig,
+    *,
+    interaction: bool,
+) -> str | None:
+    for q in interpolate_joint_trajectory(q_prev, q_goal, max_step=0.03):
+        if not _check_arm_clearance(
+            q,
+            min_elbow_z=TABLE_Z + 0.08,
+            min_wrist_z=TABLE_Z + (0.12 if interaction else 0.16),
+        ):
+            return f"clearance[{i}]"
+    return None
+
+
+def plan_held_keypoint_path_yaw_sweep(
+    q_start: np.ndarray,
+    held: HeldPart,
+    keypoint: str,
+    targets_base: list[np.ndarray] | tuple[np.ndarray, ...],
+    rot_tool0: np.ndarray,
+    cfg: PlaceConfig = PlaceConfig(),
+    *,
+    yaw_step_rad: float = math.radians(30.0),
+    margin_rad: float = math.radians(5.0),
+    interaction: bool = False,
+    interaction_from_index: int | None = None,
+    yaw_after_index: int = 0,
+    height_target_index: int = 0,
+    target_zs: tuple[float, ...] = (),
+) -> HeldKeypointPlan:
+    """Lift without yaw, then spin about +z through the held keypoint.
+
+    Return the checked joint waypoints in execution order, including the yaw
+    steps at targets_base[yaw_after_index]. Score the minimum slack across
+    the entire path, lightly penalised by displacement from q_start at
+    the pre-insert pose (height_target_index).
+    """
+    if keypoint not in held.keypoints_tool0:
+        return HeldKeypointPlan(False, f"missing_keypoint:{keypoint}")
+    targets = [np.asarray(t, dtype=float) for t in targets_base]
+    q_seed = np.asarray(q_start, dtype=float)
+    rot = np.asarray(rot_tool0, dtype=float)
+    if not targets:
+        return HeldKeypointPlan(False, "empty_path")
+    yaws = np.arange(-math.pi, math.pi - 1e-9, yaw_step_rad)
+    best_score = -math.inf
+    best_plan = HeldKeypointPlan(False, "no_yaw_candidate")
+    fail_hist: dict[str, int] = {}
+    failures: dict[str, str] = {}
+    for z in target_zs or (None,):
+        for yaw in yaws:
+            targets_i = list(targets)
+            if z is not None:
+                targets_i[height_target_index] = targets_i[height_target_index].copy()
+                targets_i[height_target_index][2] = z
+            poses = []
+            r_yaw = _rmat_z(yaw) @ rot
+            for i, target in enumerate(targets_i):
+                poses.append((i, "target", target, rot if i <= yaw_after_index else r_yaw))
+                if i == yaw_after_index and abs(yaw) > 1e-9:
+                    n_sub = math.ceil(abs(yaw) / yaw_step_rad - 1e-9)
+                    poses.extend(
+                        (i, "yaw", target, _rmat_z(yaw * j / n_sub) @ rot)
+                        for j in range(1, n_sub + 1)
+                    )
+            q_prev = q_seed
+            q_preinsert = q_seed
+            min_slack = math.inf
+            qs: list[np.ndarray] = []
+            waypoints: list[np.ndarray] = []
+            max_ep = max_er = 0.0
+            for i, phase, target, orientation in poses:
+                q_goal, ep, er = _solve_keypoint_ik(held, keypoint, target, orientation, q_prev)
+                max_ep, max_er = max(max_ep, ep), max(max_er, er)
+                reason = _check_ik_and_limits(q_goal, ep, er, i, cfg)
+                slack = _min_joint_slack(q_goal)
+                if reason is None and slack < margin_rad:
+                    reason = f"slack[{i}]<{np.rad2deg(margin_rad):.0f}deg: {_joint_limit_detail(q_goal)}"
+                if reason is None:
+                    reason = _check_path_clearance(
+                        q_prev, q_goal, i, cfg,
+                        interaction=interaction or (
+                            interaction_from_index is not None and i >= interaction_from_index
+                        ),
+                    )
+                if reason is not None:
+                    key = f"{phase}[{i}]:{reason.split('[', 1)[0]}"
+                    fail_hist[key] = fail_hist.get(key, 0) + 1
+                    tag = f"yaw={math.degrees(yaw):+.0f}" + (f",z={z:+.3f}" if z is not None else "")
+                    failures.setdefault(key, f"{tag} {phase}[{i}]: {reason}")
+                    break
+                min_slack = min(min_slack, slack)
+                qs.append(q_goal)
+                waypoints.append(target)
+                q_prev = q_goal
+                if i == height_target_index:
+                    q_preinsert = q_goal
+            else:
+                score = min_slack - 0.1 * float(np.linalg.norm(q_preinsert - q_seed))
+                if score > best_score:
+                    best_score = score
+                    best_plan = HeldKeypointPlan(
+                        True, "ok", tuple(qs), tuple(waypoints), max_ep, max_er, yaw_rad=float(yaw)
+                    )
+    if not best_plan.safe:
+        hist = ",".join(f"{k}x{v}" for k, v in sorted(fail_hist.items(), key=lambda kv: -kv[1]))
+        return HeldKeypointPlan(False, f"yaw_sweep:{hist}|{' | '.join(failures.values())}")
+    return best_plan
 
 
 def fixture_local_xyz_to_base(

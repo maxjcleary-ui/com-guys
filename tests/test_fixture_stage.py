@@ -9,8 +9,12 @@ import pytest
 from policy.fixture_place import (
     HeldPart,
     PlaceConfig,
+    _joint_limit_detail,
+    _min_joint_slack,
     _rotation_to_vertical,
+    plan_held_keypoint_path_yaw_sweep,
 )
+import policy.fixture_place as fixture_place
 from policy.fixture_scene import (
     BORE_M16_LOCAL,
     FixtureEstimate,
@@ -130,3 +134,103 @@ def test_place_config_defaults():
     cfg = PlaceConfig()
     assert cfg.step_budget == 1200
     assert cfg.descent_force_guard_n > 0
+
+
+# -------------------------------------------------- yaw sweep preflight
+
+def test_joint_limit_detail_reports_violating_joint():
+    from policy.wrist_kinematics import JOINT_LOWER, JOINT_UPPER
+    q = HOME_Q.copy()
+    q[3] = JOINT_UPPER[3] + 0.01
+    msg = _joint_limit_detail(q)
+    assert "i=3" in msg and "excess" in msg
+    assert _min_joint_slack(q) < 0
+
+
+def test_yaw_sweep_skips_limit_violating_yaw(monkeypatch):
+    """Candidates whose IK violates the 5 deg slack margin are rejected; the
+    sweep must fall back to the yaw with the most slack."""
+    q_base = HOME_Q.copy()
+    p0, r0 = fk_tool0(q_base)
+    held = HeldPart.from_world(
+        q_base, axis_world=np.array([0.0, 0.0, 1.0]), kind="bolt",
+        keypoints_world={"tip": p0 + r0 @ np.array([0.0, 0.0, -0.05])},
+    )
+
+    hover = p0 + np.array([0.05, 0.0, 0.0])
+    depth = hover - np.array([0.0, 0.0, 0.05])
+    # Only the zero-yaw full-depth pose violates the 5 deg margin.
+    q_tight = q_base.copy()
+    from policy.wrist_kinematics import JOINT_UPPER
+    q_tight[1] = JOINT_UPPER[1] - np.deg2rad(1.0)
+
+    def fake_solve(tool_target, rot, q_init):
+        yaw = math.atan2(rot[1, 0], rot[0, 0])
+        _, ry = fk_tool0(q_base)
+        yaw_base = math.atan2(ry[1, 0], ry[0, 0])
+        tip = tool_target + rot @ held.keypoints_tool0["tip"]
+        if np.allclose(tip, depth) and abs((yaw - yaw_base + math.pi) % (2 * math.pi) - math.pi) < 1e-3:
+            return q_tight, 1e-5, 1e-4
+        return q_base, 1e-5, 1e-4
+
+    monkeypatch.setattr(fixture_place, "solve_tool0_ik", fake_solve)
+    monkeypatch.setattr(fixture_place, "_check_path_clearance", lambda *a, **k: None)
+
+    plan = plan_held_keypoint_path_yaw_sweep(
+        q_base, held, "tip", [hover, depth], r0,
+    )
+    assert plan.safe
+    assert plan.yaw_rad is not None and abs(plan.yaw_rad) > 1e-6
+    assert _min_joint_slack(plan.q_waypoints[-1]) >= np.deg2rad(5.0)
+
+
+def test_yaw_sweep_lifts_before_yaw_and_keeps_checked_waypoints(monkeypatch):
+    q_base = HOME_Q.copy()
+    held = HeldPart(np.array([0.0, 0.0, 1.0]), {"tip": np.zeros(3)}, "bolt")
+    approach, hover, depth = map(np.array, ([0.5, 0, 0.1], [0.5, 0, 0.2], [0.6, 0, 0.06]))
+    segments = []
+
+    def fake_solve(target, rot, q_init):
+        yaw_deg = round(math.degrees(math.atan2(rot[1, 0], rot[0, 0])))
+        q = q_init.copy()
+        q[0] += 0.01
+        if np.allclose(target, depth) and yaw_deg != 60:
+            return q, 1.0, 0.0
+        segments.append((target, yaw_deg, q_init, q))
+        return q, 0.0, 0.0
+
+    def fake_clearance(q_prev, q_goal, i, cfg, *, interaction):
+        assert q_prev is segments[-1][2] and q_goal is segments[-1][3]
+        assert interaction == (i == 2)
+        return None
+
+    monkeypatch.setattr(fixture_place, "solve_tool0_ik", fake_solve)
+    monkeypatch.setattr(fixture_place, "_check_path_clearance", fake_clearance)
+    plan = plan_held_keypoint_path_yaw_sweep(
+        q_base, held, "tip", [approach, hover, depth], np.eye(3),
+        yaw_after_index=1, interaction_from_index=2,
+    )
+    assert plan.safe
+    assert plan.yaw_rad == pytest.approx(math.radians(60))
+    np.testing.assert_allclose(plan.targets_base, [approach, hover, hover, hover, depth])
+    executed = [next(segment for segment in segments if segment[3] is q) for q in plan.q_waypoints]
+    assert [segment[1] for segment in executed] == [0, 0, 30, 60, 60]
+    assert all(prior[3] is following[2] for prior, following in zip(executed, executed[1:]))
+
+
+def test_yaw_sweep_all_rejected_reports_reason(monkeypatch):
+    q_base = HOME_Q.copy()
+    p0, r0 = fk_tool0(q_base)
+    held = HeldPart.from_world(
+        q_base, axis_world=np.array([0.0, 0.0, 1.0]), kind="bolt",
+        keypoints_world={"tip": p0 + r0 @ np.array([0.0, 0.0, -0.05])},
+    )
+    monkeypatch.setattr(
+        fixture_place, "solve_tool0_ik",
+        lambda tool_target, rot, q_init: (q_base.copy(), 0.02, 0.0),  # 20 mm err > cfg max
+    )
+    plan = plan_held_keypoint_path_yaw_sweep(
+        q_base, held, "tip", [p0 + np.array([0.05, 0.0, 0.0])], r0,
+    )
+    assert not plan.safe
+    assert plan.reason.startswith("yaw_sweep:")
