@@ -13,6 +13,7 @@ from .grounding import LEAVE, SEAT, STACK, TRAY, excluded_kinds, fixture_request
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
 from .upright import refine_standing, stand_grip, upright_bolt
+from .vision import set_wrist_fixture
 from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, retry_balanced, unit
 from .wrist import BLOCK_TOP, BOLT_SPAN, find_bore_arcs, find_pocket, refine_bolt, refine_nut
 
@@ -632,6 +633,8 @@ class ModularPolicy(Policy):
         episode_id, step = observation["episode_id"], observation["step"]
         if self.episode_id != episode_id:
             self.reset(episode_id)
+            if step == 0:
+                set_wrist_fixture(observation)
             if step != 0:
                 self.stage = "hold"
         if step in self.actions_by_step:

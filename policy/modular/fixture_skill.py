@@ -7,6 +7,7 @@ import numpy as np
 from scipy.optimize import minimize
 
 from .motion import TABLE_Z
+from .vision import matched
 from .vision import CAMERAS, Camera, Template, decode, localize_fixture, yaw_matrix
 
 NUTS = {
@@ -37,6 +38,7 @@ def hex_prism(center, yaw, flats, thickness):
 
 
 def foreground(current, goal, min_area=125):
+    current = matched(current, goal)
     gray = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY).astype(np.int16)
     bg = cv2.cvtColor(goal, cv2.COLOR_BGR2GRAY).astype(np.int16)
     mask = ((gray - bg > 16) & (current.max(axis=2) - current.min(axis=2) < 48) & (gray > 72))

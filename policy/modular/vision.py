@@ -18,6 +18,9 @@ CAMERAS = (
 FIXTURE_PRIOR = np.array([0.594, 0.009, -np.pi / 2])
 TRAY_CENTER = np.array([-0.0735, 0.0])
 TRAY_FLOOR = TABLE_Z + 0.004
+# The fixture as the wrist camera saw it at the episode's start pose (`set_wrist_fixture`), or None.
+WRIST_FIXTURE = None
+WRIST_MODE = __import__("os").environ.get("RC_DBG_WRIST", "always")
 
 
 @dataclass(frozen=True)
@@ -124,6 +127,32 @@ def fixture_points(pose):
     return [np.column_stack((v[:, :2] @ rotation.T + pose[:2], v[:, 2] + TABLE_Z)) for v in FIXTURE_BOXES]
 
 
+def set_wrist_fixture(observation):
+    """At an episode's first step, fix the fixture pose from the wrist view (exact camera pose)."""
+    global WRIST_FIXTURE
+    WRIST_FIXTURE = None
+    image = observation.get("images", {}).get("wrist")
+    proprio = observation.get("proprio")
+    if image is None or proprio is None:
+        return
+    WRIST_FIXTURE = localize_fixture_wrist(decode(image), proprio)
+
+
+def shift_cameras(cameras, templates, pose):
+    """Per-camera image shifts that put the fixture at `pose` in each tripod view; the worst view's score."""
+    points = fixture_points(pose)
+
+    def err(p):
+        for camera, shift in zip(cameras, p.reshape(2, 2)):
+            camera.shift = shift * 8.
+        return 1. - np.mean([t.score(points) for t in templates]) + .001 * (p @ p)
+
+    fit = minimize(err, np.zeros(4), method="Powell", bounds=[(-4., 4.)] * 4,
+                   options={"maxiter": 12, "ftol": .001, "xtol": .02})
+    err(fit.x)
+    return min(t.score(points) for t in templates)
+
+
 def localize_fixture(cameras, goals):
     templates = []
     for camera, goal in zip(cameras, goals):
@@ -131,6 +160,9 @@ def localize_fixture(cameras, goals):
         if blob is None:
             return None
         templates.append(Template(camera, blob, 45))
+    if WRIST_FIXTURE is not None and WRIST_MODE == "always":
+        if shift_cameras(cameras, templates, WRIST_FIXTURE) >= .73:
+            return WRIST_FIXTURE.copy()
 
     def evaluate(p):
         pose = FIXTURE_PRIOR + p[:3] * [.03, .03, .20]
@@ -145,12 +177,72 @@ def localize_fixture(cameras, goals):
 
     fit = minimize(err, np.zeros(7), method="Powell", bounds=[(-1.8, 1.8)] * 7,
                    options={"maxiter": 12, "ftol": .001, "xtol": .02})
-    if min(evaluate(fit.x)) < .73:
+    strict = min(evaluate(fit.x)) >= .73
+    saturated = np.any(np.abs(fit.x[3:]) > .95 * 1.8)
+    if (not strict or saturated) and WRIST_FIXTURE is not None:
+        # The tripod cameras sit further from their nominal poses than the shift bound absorbs: anchor the
+        # fixture on the wrist view and re-fit only the per-camera shifts, over a wider range.
+        if shift_cameras(cameras, templates, WRIST_FIXTURE) >= .73:
+            return WRIST_FIXTURE.copy()
+        evaluate(fit.x)
+    if not strict:
         return None
     return FIXTURE_PRIOR + fit.x[:3] * [.03, .03, .20]
 
 
+def wrist_camera(proprio):
+    """The wrist camera from the arm's own pose: it is bolted to the gripper, so unlike the tripod cameras it
+    carries no per-episode pose jitter."""
+    rotation = Rotation.from_quat(proprio["ee_quat"], scalar_first=True).as_matrix()
+    position = np.asarray(proprio["ee_pos"]) + rotation @ [-.1103, .014, -.0665]
+    axes = np.hstack((rotation @ [0., -1., 0.], rotation @ [-.92388, 0., .38268]))
+    camera = Camera("wrist", position, axes)
+    camera.focal = 180. / np.tan(np.deg2rad(61.1 / 2))
+    return camera
+
+
+def localize_fixture_wrist(image, proprio):
+    """Fixture pose (x, y, yaw) from one wrist view at the start pose, or None."""
+    if image is None or image.shape != (360, 640, 3):
+        return None
+    camera = wrist_camera(proprio)
+    blob = fixture_blob(image, camera)
+    if blob is None:
+        return None
+    template = Template(camera, blob, 45)
+
+    def err(p):
+        return 1. - template.score(fixture_points(FIXTURE_PRIOR + p * [.03, .03, .20]))
+
+    starts = [np.zeros(3), np.array([0., 0., 1.]), np.array([0., 0., -1.])]
+    fit = min((minimize(err, x0, method="Powell", bounds=[(-2.2, 2.2), (-2.2, 2.2), (-2.6, 2.6)],
+                        options={"maxiter": 15, "ftol": .001, "xtol": .01}) for x0 in starts), key=lambda f: f.fun)
+    if 1. - fit.fun < .80:
+        return None
+    return FIXTURE_PRIOR + fit.x * [.03, .03, .20]
+
+
+def matched(current, reference):
+    """`current` with each channel quantile-mapped onto `reference`, when their photometry differs.
+
+    The part masks difference a live view against its goal view with absolute grey-level thresholds; a
+    gain, gamma or tint between the two renders would flag the whole table. A small part changes few
+    pixels, so matching channel distributions removes the global change and keeps the part. Views whose
+    channel medians already agree within 3 levels are returned unchanged.
+    """
+    a, b = current.reshape(-1, 3), reference.reshape(-1, 3)
+    if np.abs(np.median(a, axis=0) - np.median(b, axis=0)).max() <= 3:
+        return current
+    levels = np.linspace(0, 100, 257)
+    out = np.empty_like(current)
+    for c in range(3):
+        lut = np.interp(np.arange(256), np.percentile(a[:, c], levels), np.percentile(b[:, c], levels))
+        out[..., c] = np.clip(np.rint(lut), 0, 255).astype(np.uint8)[current[..., c]]
+    return out
+
+
 def changed_part(camera, current, goal):
+    current = matched(current, goal)
     gray = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY).astype(np.int16)
     background = cv2.cvtColor(goal, cv2.COLOR_BGR2GRAY).astype(np.int16)
     chroma = current.max(axis=2) - current.min(axis=2)
