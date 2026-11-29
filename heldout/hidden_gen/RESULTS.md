@@ -22,3 +22,36 @@ Protective stops: 0 in every finished episode (no `protective_stop` in any journ
 
 Remaining tasks were still running at 07:10 UTC; public seeds 100-107 not run yet (public routing is identical to
 the baseline by construction: all 25 public phrasings route the same, `tools/route_trace.py`).
+
+## merge/0814 53f0a64 (tray-robust + hidden-gen grounding), seeds 0-1, policy env: evalenv (old)
+
+TEST split (5 files, 10 episodes): 4/10 success, harness total 31.4. Protective stops 0.
+
+| Test task | s0 | s1 | Score | Failure |
+|---|---|---|---|---|
+| test_fastener_to_tray | fail | success | 49.5 | s0 "Pick up the part..." frozen (tray skill: no single candidate) |
+| test_larger_bolt_to_tray | fail | fail | 0 | both frozen (tray skill: no candidate) |
+| test_nut_hex_and_washer_tray | fail | fail | 7.5 | moves; partial |
+| test_ring_to_bin_leave_nut | success | success | 100.1 | |
+| test_bolt_to_bore | fail | fail | 0 | grasp_check rejects (gripper 0.325-0.327 > M24 band .31); fixed by fixture-align in 164bd28 |
+
+TUNE split (7 files, 14 episodes): 6/14 success, harness total 40.9. Protective stops 0.
+
+| Tune task | s0 | s1 | Score |
+|---|---|---|---|
+| tune_smaller_part_to_tray | success | success | 98.9 |
+| tune_washer_tray_leave_bolt | success | success | 99.1 |
+| tune_nut_to_hex | success | success | 84.8 |
+| tune_bolt_and_nut_to_tray | fail (bolt placed, then frozen on the nut) | fail (frozen) | 3.75 |
+| tune_nut_to_tray | fail (frozen) | fail (frozen) | 0 |
+| tune_washer_on_standing_bolt | hold (no skill, by design) | hold | 0 |
+| tune_bolt_to_bore | fail (grasp_check) | fail | 0 |
+
+## 32c9f39 (exp/hidden-gen-2 = 53f0a64 + nut fixes), policy env: judgedenv (Python 3.12, judged pins)
+
+Fix driven by the tune freezes: a single nut that fits several size templates within 0.03 kept no candidate.
+| Tune task | s0 | s1 | Score (was on 53f0a64/evalenv) |
+|---|---|---|---|
+| tune_nut_to_tray | success | fail | 49.3 (0) |
+| tune_bolt_and_nut_to_tray | fail, 7.5 | fail, 7.5 | 7.5 (3.75) |
+Confound: env changed with the code. Test split not yet run on 32c9f39.
