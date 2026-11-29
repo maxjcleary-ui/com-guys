@@ -55,6 +55,8 @@ def main() -> int:
 
     env = TabletopEnv("bolt_and_nut_to_fixture")
     obs0 = env.reset(seed=args.seed)
+    # Engine world frame = UR base_link frame + this offset (policy FK/TABLE_Z are base frame).
+    base_w = env.data.xpos[env.model.body("base_link").id].copy()
 
     state = dict(phase="grasp", step=0, ref=None)
     trace: list[dict] = []
@@ -63,8 +65,9 @@ def main() -> int:
 
     def rel_pose():
         p, r = fk_tool0(env.data.qpos[:6].copy())
-        tp, tr = env.part_pose("small_bolt")
-        return np.linalg.inv(r) @ (tp - p), np.linalg.inv(r) @ tr, tp
+        tp_w, tr = env.part_pose("small_bolt")
+        tp = tp_w - base_w
+        return np.linalg.inv(r) @ (tp - p), np.linalg.inv(r) @ tr, tp_w
 
     def logged_step(action):
         sr = raw_step(action)
@@ -104,7 +107,7 @@ def main() -> int:
     a_w = held.axis_world(m.q_cur)
     part = env.task.part("small_bolt").part
     _, tr_g = env.part_pose("small_bolt")
-    tip_w = tp_g + tr_g[:, 0] * part.tip_x
+    tip_w = (tp_g - base_w) + tr_g[:, 0] * part.tip_x  # base frame
     p_c, r_c = fk_tool0(m.q_cur)
     t_off = np.linalg.inv(r_c) @ (tip_w - p_c)
     ang = float(np.arccos(np.clip(a_w[2], -1, 1)))
@@ -126,12 +129,17 @@ def main() -> int:
     # 3. Carry to pre-insertion hover above the TRUE bore (no descent/release).
     state["phase"] = "carry"
     seat = np.asarray(env.seats["bore_m16"].xy, dtype=float)
-    p_above = np.array([seat[0], seat[1], TABLE_Z + BLOCK_TOP_LOCAL_Z + HOVER_ABOVE_TOP_M])
     p_c, r_c = fk_tool0(m.q_cur)
+    # Aim the policy-tracked bolt tip (not tool0) at the hover point above the bore.
+    tip_goal = np.array([seat[0], seat[1], TABLE_Z + BLOCK_TOP_LOCAL_Z + HOVER_ABOVE_TOP_M])
+    kps = held.keypoints_tool0
+    tip_tool0 = kps["tip"] if "tip" in kps else min(kps.values(), key=lambda k: float((r_c @ k)[2]))
+    p_above = tip_goal - r_c @ np.asarray(tip_tool0)
     qg, ep, er = solve_tool0_ik(p_above, r_c, m.q_cur)
     ok_c, why_c = m.move_to(qg, 0.0, cfg.transit_max_step_rad, settle=4)
     p_end, _ = fk_tool0(env.data.qpos[:6].copy())
     tp_end, tr_end = env.part_pose("small_bolt")
+    tip_end = (tp_end - base_w) + tr_end[:, 0] * part.tip_x
 
     drifts = [r["drift_m"] for r in trace if r["drift_m"] is not None]
     first_bad = next((r for r in trace if r["drift_m"] is not None and r["drift_m"] > DRIFT_THR_M), None)
@@ -139,7 +147,11 @@ def main() -> int:
         seed=args.seed, run_utc=stamp, safety_stop_mode="enforce",
         grasp=grasp, pivot=pivot,
         carry=dict(ok=bool(ok_c), reason=why_c, ik_pos_err_mm=float(ep * 1000),
-                   tool0_end=p_end.tolist(), hover_goal=p_above.tolist()),
+                   tool0_end=p_end.tolist(), hover_goal_tool0=p_above.tolist(), tip_goal=tip_goal.tolist()),
+        tip_end_base=tip_end.tolist(),
+        tip_xy_dist_to_bore_m=float(np.linalg.norm(tip_end[:2] - seat)),
+        tip_height_above_block_top_m=float(tip_end[2] - (TABLE_Z + BLOCK_TOP_LOCAL_Z)),
+        world_minus_base=base_w.tolist(),
         true_bore_xy=seat.tolist(),
         part_end_xyz=tp_end.tolist(), part_end_axis=tr_end[:, 0].tolist(),
         part_end_xy_dist_to_bore_m=float(np.linalg.norm(tp_end[:2] - seat)),
@@ -175,12 +187,14 @@ def main() -> int:
     a2.plot(xy[:, 0], xy[:, 1], "-", color="0.4", lw=1, label="true bolt path")
     a2.plot(*xy[0], "go", label="bolt start")
     a2.plot(*tp_end[:2], "rx", ms=10, mew=2, label="bolt end")
+    a2.plot(*tip_end[:2], "m^", ms=9, label="bolt tip end")
     a2.plot(*seat, "b*", ms=14, label="true bore_m16")
     a2.plot(p_end[0], p_end[1], "b+", ms=10, label="tool0 end (hover)")
     a2.set_aspect("equal")
     a2.set_xlabel("x (m)")
     a2.set_ylabel("y (m)")
-    a2.set_title(f"bolt end {1000*summary['part_end_xy_dist_to_bore_m']:.0f} mm (xy) from true bore")
+    a2.set_title(f"bolt tip {1000*summary['tip_xy_dist_to_bore_m']:.1f} mm (xy) from true bore, "
+                 f"{1000*summary['tip_height_above_block_top_m']:.0f} mm above block top")
     a2.legend(fontsize=8)
     fig.tight_layout()
     fig.savefig(out / "drift_chart.png", dpi=120)
