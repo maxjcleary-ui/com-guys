@@ -108,3 +108,45 @@ def refine_standing(image, proprio, grasp, size=DEFAULT_SIZE):
     if peak < .35:
         return None
     return np.r_[tip[:2] + [(j - 30) * .001, (i - 30) * .001], grasp[2]]
+
+
+def edge_prism(center, axis_yaw, flats, thickness):
+    """A hex nut standing on one side flat: its axis level at `axis_yaw`, a flat face down."""
+    axis = np.array([np.cos(axis_yaw), np.sin(axis_yaw), 0.])
+    across = np.cross(UP, axis)
+    angles = np.arange(6) * np.pi / 3
+    ring = flats / np.sqrt(3.) * (np.cos(angles)[:, None] * across + np.sin(angles)[:, None] * UP)
+    return np.concatenate([center + ring + side * .5 * thickness * axis for side in (-1, 1)])
+
+
+def fit_edge_nuts(cameras, masks):
+    """{size: (score, center, axis_yaw)} for a nut standing on a side flat, scored like `fit_nuts`."""
+    from .fixture_skill import NUTS
+
+    fits = {}
+    for metric, (flats, thickness, _) in NUTS.items():
+        z = TABLE_Z + flats / 2
+        for template in masks[1]:
+            x, y, w, h = cv2.boundingRect(template.mask)
+            xy = cameras[1].unproject(template.offset + [x + w / 2, y + h / 2], z)
+            if not (.43 < xy[0] < .91 and -.54 < xy[1] < .25):
+                continue
+
+            def evaluate(p, details=False):
+                center = np.r_[xy + .03 * np.array(p[:2]), z]
+                points = [edge_prism(center, p[2], flats, thickness)]
+                right = template.score(points)
+                left = max((t.score(points) for t in masks[0]), default=0.)
+                score = .45 * left + .55 * right if masks[0] else right
+                return (score, left, right, center) if details else -score
+
+            starts = np.arange(6) * np.pi / 6
+            ranked = sorted(starts, key=lambda yaw: evaluate([0., 0., yaw]))[:3]
+            fit = min((minimize(evaluate, [0., 0., yaw], method="Powell",
+                                bounds=[(-1., 1.), (-1., 1.), (yaw - .4, yaw + .4)],
+                                options={"maxiter": 9, "ftol": .002, "xtol": .015})
+                       for yaw in ranked), key=lambda f: f.fun)
+            score, left, right, center = evaluate(fit.x, details=True)
+            if (left > .50 or not masks[0]) and right > .61 and (metric not in fits or score > fits[metric][0]):
+                fits[metric] = score, center, fit.x[2]
+    return fits
