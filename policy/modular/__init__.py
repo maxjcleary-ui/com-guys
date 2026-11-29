@@ -30,6 +30,7 @@ UP = np.array([0., 0., 1.])
 PUBLIC_TASKS = ("bolt_to_tray", "bolt_and_nut_to_fixture")
 BOLT_WORD = re.compile(r"\b(?:bolts?|screws?)\b")
 NUT_WORD = re.compile(r"\bnuts?\b")
+WASHER_ON_BOLT = re.compile(r"\bwashers?\b[^.;]*?\b(?:onto|over|on|around|down)\b[^.;]*?\b(?:bolt|screw|shank|stud)s?\b")
 THROUGH_WASHER = re.compile(r"\b(?:bolts?|screws?)\b[^.;]*?\bthrough\b")
 # Wrist camera centre in the palm frame, and the palm tilt that points its optical axis straight down.
 WRIST_CAMERA = np.array([-.1103, .014, -.0665])
@@ -118,6 +119,7 @@ class ModularPolicy(Policy):
         self.tray_surveyed = False
         self.bolt_first = False
         self.nut_deferred = False
+        self.stack_bolt = None
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -430,6 +432,65 @@ class ModularPolicy(Policy):
                 self._note("survey bolt m%d at %.3f,%.3f" % (size, *b["xy"]))
         self.survey_need = None
 
+    def _stack_from_survey(self):
+        """Washer onto a standing bolt: the standing bolt is the compact blob that is not the washer."""
+        need, self.survey_need = self.survey_need, None
+        fixture = need["fixture"]
+        rotation = yaw_matrix(fixture[2])
+        loose = []
+        for blob in self.survey_blobs:
+            local = (blob["xy"] - fixture[:2]) @ rotation
+            if blob["cut"] or (abs(local[0]) < .14 and abs(local[1]) < .13):
+                continue
+            if not any(np.linalg.norm(blob["xy"] - other["xy"]) < .02 for other in loose):
+                loose.append(blob)
+        self._note("stack survey: " + " ".join("%.0fx%.0f/%.0f@%.3f,%.3f" % (b["long"], b["short"], b["area"], *b["xy"])
+                                             for b in loose))
+        if self.scene is None:
+            # The side cameras missed the washer: the round 60 mm disc in the survey.
+            discs = [b for b in loose if b["long"] / b["short"] < 1.12 and 52 <= b["long"] <= 72
+                     and 2200 <= b["area"] <= 3700]
+            if len(discs) != 1:
+                self._note("washer not seen in survey")
+                self.stage = "hold"
+                return
+            disc = discs[0]
+            self.scene = Scene(Part("washer", np.r_[disc["xy"], TABLE_Z + .0025], np.array([1., 0., 0.])),
+                               np.r_[fixture[:2] + rotation @ TRAY_CENTER, TRAY_FLOOR], np.r_[rotation[:, 1], 0.])
+        washer_xy = self.scene.part.center[:2]
+        best = None
+        for blob in self.survey_blobs:
+            local = (blob["xy"] - fixture[:2]) @ rotation
+            if blob["cut"] or (abs(local[0]) < .14 and abs(local[1]) < .13):
+                continue
+            if np.linalg.norm(blob["xy"] - washer_xy) < .04 or blob["area"] < 900 or blob["long"] / blob["short"] > 1.7:
+                continue
+            if best is None or blob["area"] > best["area"]:
+                best = blob
+        if best is None:
+            self._note("standing bolt not seen in survey")
+            self.stage = "hold"
+            return
+        self._note("standing bolt near %.3f,%.3f (%.0fx%.0f/%.0f)" % (*best["xy"], best["long"], best["short"], best["area"]))
+        _, home_rotation = self.motion.palm(HOME_Q)
+        view = overhead(np.array([1., 0., 0.]), home_rotation[:, 0])
+        self.stack_bolt = np.r_[best["xy"], TABLE_Z]
+        moves = self._moves(np.r_[best["xy"], TABLE_Z + .45], view, near=False)
+        if moves is None:
+            self.stage = "hold"
+            return
+        self._queue(moves, 8, "stack_align", limit=12)
+
+    def _plan_stack(self):
+        size = 30
+        _, length, head_height = BOLTS[size][:3]
+        tip_z = TABLE_Z + head_height + length
+        # Release with the washer's centre 15 mm below the tip; it slides down the shank onto the head.
+        palm = np.r_[self.stack_bolt[:2], tip_z - .015 + .1325]
+        tray_equiv = palm - .145 * UP
+        self.scene = Scene(self.scene.part, tray_equiv, self.scene.tray_axis)
+        return self._plan_tray()
+
     def _survey_tray_target(self):
         """Pick the part a tray request names from the wrist survey, when the side cameras could not."""
         need, self.survey_need = self.survey_need, None
@@ -710,6 +771,15 @@ class ModularPolicy(Policy):
         finish = self._next_skill()
         if self.stage == "approach":
             instruction = observation["instruction"].casefold()
+            if (self.hidden and WASHER_ON_BOLT.search(instruction) and not TRAY.search(instruction)
+                    and not WASHER_OVER.search(instruction)):
+                self.scene = perceive(observation.get("images", {}), observation.get("goal", {}), "washer")
+                self._note("washer onto bolt: washer %s" % ("found" if self.scene is not None else "not found"))
+                if self._start_survey(observation, None, None, tray=True):
+                    self.survey_need["stack"] = True
+                    return
+                self.stage = "hold"
+                return
             washer = WASHER_OVER.search(instruction)
             if washer is not None:
                 word = (washer["size"] or washer["bolt"] or "").lower()
@@ -801,6 +871,19 @@ class ModularPolicy(Policy):
                 self._start_nut_or_bolt()
             else:
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
+        elif self.stage == "stack_align":
+            refined = refine_standing(observation["images"]["wrist"], observation["proprio"],
+                                      np.r_[self.stack_bolt[:2], TABLE_Z + .1], 30)
+            if refined is not None and np.linalg.norm(refined[:2] - self.stack_bolt[:2]) < .05:
+                self._note("bolt tip at %.3f,%.3f (moved %.0f,%.0f mm)" % (
+                    *refined[:2], *(1000 * (refined[:2] - self.stack_bolt[:2]))))
+                self.stack_bolt = np.r_[refined[:2], TABLE_Z]
+            else:
+                self._note("bolt tip not seen")
+            if self._plan_stack():
+                self._waypoint("approach", "top_grasp", near=False, settle=6)
+            else:
+                self.stage = "hold"
         elif self.stage == "nut_start":
             self.nut_deferred = False
             self._view_pocket()
@@ -828,6 +911,9 @@ class ModularPolicy(Policy):
                 self._queue(moves, 6, "survey_b", limit=12)
         elif self.stage == "survey_b":
             self.survey_blobs += survey(observation["images"]["wrist"], observation["proprio"])
+            if self.survey_need.get("stack"):
+                self._stack_from_survey()
+                return
             if self.survey_need.get("tray"):
                 if self._survey_tray_target():
                     self._waypoint("approach", "top_grasp", near=False, settle=6)
