@@ -20,7 +20,7 @@ TRAY_CENTER = np.array([-0.0735, 0.0])
 TRAY_FLOOR = TABLE_Z + 0.004
 # The fixture as the wrist camera saw it at the episode's start pose (`set_wrist_fixture`), or None.
 WRIST_FIXTURE = None
-WRIST_MODE = __import__("os").environ.get("RC_DBG_WRIST", "always")
+WRIST_MODE = __import__("os").environ.get("RC_DBG_WRIST", "fallback")
 
 
 @dataclass(frozen=True)
