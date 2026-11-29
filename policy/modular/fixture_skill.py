@@ -70,7 +70,7 @@ def nut_templates(cameras, current, goals):
     return masks
 
 
-def nut_target(images, goal, size):
+def nut_target(images, goal, size, require_goal=False):
     cameras = [Camera(*args) for args in CAMERAS]
     if any(cam.name not in images or cam.name not in goal for cam in cameras):
         return None
@@ -86,9 +86,16 @@ def nut_target(images, goal, size):
     targets = {m: np.r_[fixture[:2] + rotation @ local, TABLE_Z + .115]
                for m, (_, _, local) in NUTS.items()}
     metric_goal = goal_nut_size(cameras, goal_masks, targets)
-    if metric_goal is None or (size and metric_goal != size):
+    if metric_goal is None and require_goal:
+        return None
+    if metric_goal is not None and size and metric_goal != size:
         return None
     fits = fit_nuts(cameras, nut_templates(cameras, current, goals))
+    if metric_goal is None:
+        # No goal-view vote: the text's size, else the nut's own size (its matching pocket).
+        metric_goal = size or (max(fits, key=lambda m: fits[m][0]) if fits else None)
+        if metric_goal is None:
+            return None
     candidate = fits.get(metric_goal)
     if candidate is None or max(f[0] for f in fits.values()) - candidate[0] > .03:
         return None

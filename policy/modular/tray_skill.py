@@ -94,6 +94,11 @@ def tray_target(images, goal, requests, exclude=frozenset()):
                     continue
                 axis = np.array([np.cos(yaw + np.pi / 2), np.sin(yaw + np.pi / 2), 0.])
                 candidates.append((Part("nut", center, axis), size))
+        nut_fits = [c for c in candidates if c[0].kind == "nut"]
+        if requested_size is None and relation is None and len(nut_fits) > 1:
+            # One nut fits several size templates closely: keep its best-fitting size, not none.
+            best = max(nut_fits, key=lambda c: nuts[c[1]][0])
+            candidates = [c for c in candidates if c[0].kind != "nut"] + [best]
         if requested_kind is None and relation is None:
             candidates = resolve_round_part(candidates, left or right, tray, fixture[2])
         if relation is not None and len(candidates) > 1:
