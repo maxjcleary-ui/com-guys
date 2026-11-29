@@ -92,14 +92,15 @@ def refine_standing(image, proprio, grasp, size=DEFAULT_SIZE):
     r = 500 * diameter
     v, u = np.mgrid[-32:33, -32:33].astype(float)
     radius = np.hypot(u, v)
-    along = u * toward[0] + v * toward[1]
-    across = np.abs(u * toward[1] - v * toward[0])
-    disc = radius <= r - 2
-    ring = (radius >= r + 3) & (radius <= r + 9) & ((along < 0) | (across > r + 2))
-    kernel = disc.astype(np.float32) / disc.sum() - ring.astype(np.float32) / ring.sum()
-    score = cv2.filter2D(gray, -1, kernel)
+    back = u * toward[0] + v * toward[1] < .3 * r
+    # The far half of the tip's rim, in log intensity: a shadow edge across the lit shank is weaker
+    # in ratio than the tip's own rim, whether the tip is lit or in the gripper's shadow.
+    inner = back & (radius >= r - 5) & (radius <= r - 1)
+    outer = back & (radius >= r + 1) & (radius <= r + 5)
+    kernel = inner.astype(np.float32) / inner.sum() - outer.astype(np.float32) / outer.sum()
+    score = cv2.filter2D(np.log(gray + 8.), -1, kernel)
     roi = score[30:91, 30:91]
     _, peak, _, (j, i) = cv2.minMaxLoc(roi)
-    if peak < 35:
+    if peak < .35:
         return None
     return np.r_[tip[:2] + [(j - 30) * .001, (i - 30) * .001], grasp[2]]
