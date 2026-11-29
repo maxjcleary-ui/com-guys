@@ -45,6 +45,12 @@ SURVEY_POINTS = ((np.array([.70, -.30, TABLE_Z]), .45), (np.array([.70, -.42, TA
 NUT_AREAS = {24: (1000., 1500.), 30: (1450., 2550.), 36: (2600., 3700.)}
 BOLT_AREAS = {16: (700., 1900.), 24: (2300., 3500.), 30: (3600., 5600.)}
 BORE_DIAMETERS = {16: .020, 24: .028, 30: .035}
+# How far to lower an M24/M30 bolt that hangs by its head on the part-open fingers before letting go.
+RELEASE_LOWER = float(os.environ.get("CG_RELEASE_LOWER", ".028"))
+# Gripper target below the measured opening while carrying a washer to a hole (negative: full force, as before).
+WASHER_SQUEEZE = float(os.environ.get("CG_WASHER_SQUEEZE", ".002"))
+# Height above the release pose at which a washer is carried across to its hole (0: the tray route, as before).
+WASHER_CARRY_ABOVE = float(os.environ.get("CG_WASHER_CARRY_ABOVE", "0"))
 GRIP_BELOW_HEAD = {16: .012, 24: .030, 30: .050}
 INSERT_YAWS = np.deg2rad([90., 0., -90., 45., 135., -45., 180., -135., 60., 120., 30., 150., -30., -60., -120., -150.])
 FASTENERS = re.compile(r"\b(bolt|washer|nut)s?\b")
@@ -279,7 +285,14 @@ class ModularPolicy(Policy):
         hole, size = self.washer_hole
         # Like a tray drop, but the washer's centre rests on the block top: palm 132.5 mm above it, 3 mm to fall.
         self.scene = type(self.scene)(self.scene.part, hole - (.145 - .1325 - .0025 - .003) * UP, self.scene.tray_axis)
-        return self._plan_tray()
+        if not self._plan_tray():
+            return False
+        if WASHER_CARRY_ABOVE > 0.:
+            # The tray route climbs 108 mm over the block and comes down 140 mm slowly. A flat washer is only pinched
+            # by the fingertips and works loose with time, so carry it level and come down the last few cm only.
+            drop, orientation = self.waypoints["place_tray"]
+            self.waypoints["transport"] = (drop + WASHER_CARRY_ABOVE * UP, orientation)
+        return True
 
     def _next_skill(self):
         if self.bolt_observed is not None:
@@ -1066,6 +1079,10 @@ class ModularPolicy(Policy):
             elif self.kind == "bore" and "extract" in self.waypoints:
                 self._waypoint("extract", "extracted", near=True, settle=8)
             else:
+                if self.kind == "washer" and self.washer_hole is not None and WASHER_SQUEEZE >= 0.:
+                    # A flat washer is pinched only by the last few mm of the fingertips. Under full closing force it
+                    # tilts and squirts out part-way through the long carry to the block. Hold it just closed instead.
+                    self.gripper = max(0., float(observation["proprio"]["gripper"]) - WASHER_SQUEEZE)
                 self._waypoint("lift", "lift_check", near=True, settle=8)
         elif self.stage == "nut_rehome":
             self._waypoint("home", "tray_start", near=False, settle=10)
@@ -1094,6 +1111,22 @@ class ModularPolicy(Policy):
             if self.kind == "bore":
                 palm, _ = self.motion.palm(self.commanded)
                 self._note("release palm at %.3f,%.3f,%.3f" % tuple(palm))
+                if self.bore_plan[-1] != 16 and self.gripper == 0.:
+                    # M24/M30: the fingers hold the shank right under the head. Opened in one go, the head stays
+                    # hooked on one finger and the bolt, only 30 mm into its bore, tips over instead of dropping.
+                    # So open just past the shank first: the bolt straightens and hangs by its head on the fingers.
+                    self.gripper = min(1., float(observation["proprio"]["gripper"]) + .07)
+                    self.release_lowered = False
+                    self._queue([], 10, "release", limit=4)
+                    return
+                if self.bore_plan[-1] != 16 and 0. < self.gripper < 1. and not getattr(self, "release_lowered", True):
+                    # Then lower the hanging bolt until the fingers are just above the block: with 60 mm of shank
+                    # in the bore it cannot tip, so the head slips off the opening fingers and the bolt seats.
+                    self.release_lowered = True
+                    moves = self._moves(palm - RELEASE_LOWER * UP, self.motion.palm(self.commanded)[1], near=True)
+                    if moves is not None:
+                        self._queue(moves, 6, "release", limit=3)
+                        return
             self.gripper = 1.
             self._queue([], 22, "retreat", limit=4)
         elif self.stage == "retreat":
