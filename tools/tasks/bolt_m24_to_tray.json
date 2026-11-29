@@ -1,0 +1,56 @@
+{
+  "task_id": "bolt_m24_to_tray",
+  "kind": "tabletop",
+  "visibility": "hidden",
+  "wire_id": "3",
+  "clutter": [
+    {
+      "part": "nut_m12"
+    },
+    {
+      "part": "nut_m16"
+    },
+    {
+      "part": "nut_m20"
+    },
+    {
+      "part": "nut_m24"
+    }
+  ],
+  "description": "held-out: sized bolt to tray, all start poses",
+  "instructions": [
+    "Put the M24 bolt in the tray.",
+    "Place the M24 bolt in the tray.",
+    "Move the M24 bolt to the tray."
+  ],
+  "parts": [
+    {
+      "id": "bolt",
+      "part": "bolt_m24x70",
+      "spawn": {
+        "xy": [
+          0.72,
+          -0.22
+        ],
+        "jitter": [
+          0.06,
+          0.06
+        ],
+        "yaw_deg": 0,
+        "yaw_jitter_deg": 180,
+        "pose": {
+          "lying": 1,
+          "leaning": 1,
+          "standing": 1
+        }
+      }
+    }
+  ],
+  "goals": [
+    {
+      "part": "bolt",
+      "seat": "tray"
+    }
+  ],
+  "ordered": false
+}

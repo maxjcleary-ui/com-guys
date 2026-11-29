@@ -12,7 +12,7 @@ from .fixture_skill import NUTS, nut_request, nut_target
 from .grounding import LEAVE, SEAT, tray_requests
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
-from .upright import refine_standing
+from .upright import refine_standing, stand_grip, upright_bolt
 from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit
 from .wrist import BLOCK_TOP, BOLT_SPAN, find_pocket, refine_bolt, refine_nut
 
@@ -82,6 +82,7 @@ class ModularPolicy(Policy):
         self.bore_refined = None
         self.insert_options = []
         self.topples = 0
+        self.bolt_size = 30
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -128,13 +129,15 @@ class ModularPolicy(Policy):
     def _plan_upright_bolt(self):
         """A standing or leaning bolt: grip the shank from straight above and carry it high over the block."""
         part = self.scene.part
+        size = self.bolt_size
+        _, length, head_height, flats = BOLTS[size][:4]
         _, home_rotation = self.motion.palm(self.commanded)
         if part.pose == "standing":
             grip = part.center.copy()
             level = np.r_[home_rotation[:2, 0], 0.]
             choices = [unit(level), np.cross(UP, unit(level))]
             away = np.zeros(3)
-            drop_height = .208
+            drop_height = .128 + stand_grip(size)
         else:
             grip = part.center.copy()
             level = np.r_[part.axis[:2], 0.]
@@ -157,7 +160,8 @@ class ModularPolicy(Policy):
             # Release with the head's lowest corner just off the floor; it then tips over along the tray, its
             # tip ending about 3 cm beyond the release point, so release 3 cm back toward the head.
             axis = place_orientation @ (orientation.T @ part.axis)
-            lowest = .0593 * abs(axis[2]) + .0266 * np.sqrt(max(0., 1. - axis[2] ** 2))
+            lowest = (.5 * (length + head_height) * abs(axis[2])
+                      + flats / np.sqrt(3.) * np.sqrt(max(0., 1. - axis[2] ** 2)))
             head = np.r_[axis[:2], 0.]
             back = .03 * unit(head) if np.linalg.norm(head) > .1 else np.zeros(3)
             drop = self.scene.tray + back + (.125 + lowest + .004) * UP
@@ -480,6 +484,7 @@ class ModularPolicy(Policy):
                 self.scene, size, completed_request = target
                 self.tray_pending = [request for request in self.tray_pending if request != completed_request]
                 self.tray_nut_size = size if self.scene.part.kind == "nut" else None
+                self.bolt_size = size if self.scene.part.kind == "bolt" else 30
                 if self._plan_tray():
                     self._waypoint("approach", "top_grasp", near=False, settle=6)
                 else:
@@ -507,7 +512,8 @@ class ModularPolicy(Policy):
         elif self.stage == "top_grasp":
             if self.kind == "bolt" and self.scene is not None and self.scene.part.pose == "standing":
                 point, orientation = self.waypoints["top_grasp"]
-                refined = refine_standing(observation["images"]["wrist"], observation["proprio"], point)
+                refined = refine_standing(observation["images"]["wrist"], observation["proprio"], point,
+                                          self.bolt_size)
                 if refined is not None and np.linalg.norm(refined[:2] - point[:2]) < .03:
                     self.waypoints["top_grasp"] = (refined, orientation)
                     self.waypoints["lift"] = (refined + .22 * UP, orientation)

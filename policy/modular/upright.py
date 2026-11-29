@@ -16,8 +16,12 @@ from .vision import Part, changed_part, cylinder
 UP = np.array([0., 0., 1.])
 # The tray bolt is the M30x100 unless a size is given.
 DEFAULT_SIZE = 30
-# Grip a standing bolt's shank this high above the table (shank spans head top to tip).
-STAND_GRIP = .080
+
+
+def stand_grip(size):
+    """Grip a standing bolt's shank this high above the table (its upper part; 8 cm for the M30x100)."""
+    _, length, head_height = BOLTS[size][:3]
+    return head_height + .6 * length
 
 
 def standing_points(xy, size):
@@ -58,7 +62,7 @@ def upright_bolt(cameras, current, goals, fixture, lying, size=DEFAULT_SIZE):
     if stand_scores[-1] > .80 and min(stand_scores) > .65 and stand_score > tilted_score + .03:
         if not (.42 < xy[0] < .88 and -.51 < xy[1] < -.10):
             return lying
-        return Part("bolt", np.r_[xy, TABLE_Z + STAND_GRIP], UP.copy(), "standing")
+        return Part("bolt", np.r_[xy, TABLE_Z + stand_grip(size)], UP.copy(), "standing")
     if tilted is not None and tilted[2][2] < -.4:
         _, center, axis = tilted
         if not (.42 < center[0] < .88 and -.51 < center[1] < -.08):
