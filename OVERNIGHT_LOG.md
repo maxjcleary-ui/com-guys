@@ -155,3 +155,15 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
 - fixture-align: held-out bolt-to-bore (M24) 164bd28 7/8 (75.9) vs 53f0a64 0/6, already in #295.
 - My checks on d5a44f1: tools/test_modular.py 9/9 OK, selftest ALL PASS, seed 102 tray 96.2 + fixture 78.5, 0 clamps.
 - Replaced at 09:00 only by a verified render-robust perception / never-hold change from fixture-align.
+
+## 08:45 09:14 candidate updated: submit/overnight-0914 = a2b8e09 (fast-forward of d5a44f1)
+
+- + fixture-align 1163f2b: if nut_target finds nothing, retry once on gray-world white-balanced views (clean views
+  unchanged). Jitter test dev 0-7 (24 jittered views): nut found 19/24 -> 23/24; clean 8/8 both; fixture 32/32 both.
+  Same retry for bolts rejected (one find was 222 mm off, likely the M24 decoy).
+- Conflict resolved: hidden-gen's `require_goal` passed through `retry_balanced`.
+- Checks: test_modular 9/9, selftest ALL PASS, harness judgedenv fixture seeds 100/101/103 = 7.5 / 76.76 / 7.5
+  (identical to d5a44f1), 0 clamps / stops.
+- hidden-gen held-out TEST on its code (in this candidate): 6/10, 56.5 (was 4/10, 31.4).
+- Local stage log, fixture misses: seed 100 bolt slips out during `extracted` (grip 0.160 -> 0.073, then hold);
+  seed 103 `nut=no` at step 0 even after the retry (bolt only).
