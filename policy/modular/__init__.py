@@ -13,7 +13,7 @@ from .grounding import LEAVE, SEAT, STACK, TRAY, excluded_kinds, fixture_request
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
 from .upright import refine_standing, stand_grip, upright_bolt
-from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, retry_balanced, unit
+from .vision import FIXTURE_BOXES, TRAY_CENTER, Part, Scene, perceive, refine_round_part, refine_washer, retry_balanced, unit
 from .wrist import BLOCK_TOP, BOLT_SPAN, find_bore_arcs, find_pocket, refine_bolt, refine_nut
 
 ZERO = np.zeros(6)
@@ -80,6 +80,7 @@ class ModularPolicy(Policy):
         self.tray_pending = None
         self.tray_nut_size = None
         self.tray_request = None
+        self.tray_bolt_viewed = False
         self.nut_plan = None
         self.bolt_target = None
         self.bore_refined = None
@@ -303,6 +304,16 @@ class ModularPolicy(Policy):
         if (self.attempts >= 2 or self.tray_request is None
                 or not ((self.kind == "nut" and self.tray_nut_size is not None) or self.kind == "bolt")):
             return False
+        if self.kind == "bolt" and self.scene.part.pose == "lying" and not getattr(self, "tray_bolt_viewed", False):
+            # The side views are static, so looking again from home repeats the same estimate: look down at it
+            # with the wrist camera instead and grasp the refined pose.
+            self.tray_bolt_viewed = True
+            _, home_rotation = self.motion.palm(HOME_Q)
+            view = overhead(np.array([1., 0., 0.]), home_rotation[:, 0])
+            moves = self._moves(np.r_[self.scene.part.center[:2], TABLE_Z + .30], view, near=False)
+            if moves is not None:
+                self._queue(moves, 8, "tray_bolt_align", limit=12)
+                return True
         self.tray_pending = [self.tray_request] + list(self.tray_pending or [])
         self.tray_request = None
         self.waypoints["home"] = self.motion.palm(HOME_Q)
@@ -645,6 +656,17 @@ class ModularPolicy(Policy):
                 self._waypoint("extract", "extracted", near=True, settle=8)
             else:
                 self._waypoint("lift", "lift_check", near=True, settle=8)
+        elif self.stage == "tray_bolt_align":
+            size = self.bolt_size if self.bolt_size in BOLTS else 30
+            found = refine_bolt(observation["images"]["wrist"], observation["proprio"], self.scene.part.center,
+                                BOLTS[size][3])
+            if found is not None and abs(found[2] - BOLT_SPAN[size] - 3.) < 10.:
+                self.scene = Scene(Part("bolt", np.array(found[0], dtype=float), np.array(found[1], dtype=float)),
+                                   self.scene.tray, self.scene.tray_axis)
+            if self._plan_tray():
+                self._waypoint("approach", "top_grasp", near=False, settle=6)
+            else:
+                self.stage = self._next_skill()
         elif self.stage == "nut_rehome":
             self._waypoint("home", "tray_start", near=False, settle=10)
         elif self.stage == "extracted":
