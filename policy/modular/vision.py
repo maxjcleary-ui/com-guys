@@ -282,3 +282,30 @@ def refine_round_part(image, proprio, center, height, inner_radius, outer_radius
     if peak < 38:
         return None
     return center + np.array([(j - 32) * .001, (i - 32) * .001, 0.])
+
+
+def white_balanced(images, goal):
+    """Gray-world white balance per camera: gains from the goal view's channel medians, applied to both the
+    current and the goal view, re-encoded. A render or lighting change that tints grey parts trips the
+    absolute "grey" (low chroma) tests in the part masks; balancing removes a per-channel gain."""
+    out_images, out_goal = dict(images), dict(goal)
+    for name in goal:
+        if name not in images:
+            continue
+        current, reference = decode(images[name]), decode(goal[name])
+        if current is None or reference is None:
+            continue
+        medians = np.median(reference.reshape(-1, 3), axis=0).astype(np.float32) + 1.
+        gains = medians.mean() / medians
+        for target, image in ((out_images, current), (out_goal, reference)):
+            balanced = np.clip(image.astype(np.float32) * gains, 0, 255).astype(np.uint8)
+            target[name] = base64.b64encode(cv2.imencode(".jpg", balanced, [cv2.IMWRITE_JPEG_QUALITY, 95])[1]).decode()
+    return out_images, out_goal
+
+
+def retry_balanced(detect, images, goal, *args, **kwargs):
+    """Run a detector; only if it finds nothing, run it again on white-balanced views. Clean cases unchanged."""
+    found = detect(images, goal, *args, **kwargs)
+    if found is None:
+        found = detect(*white_balanced(images, goal), *args, **kwargs)
+    return found
