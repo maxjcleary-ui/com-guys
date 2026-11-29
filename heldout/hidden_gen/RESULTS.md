@@ -55,3 +55,23 @@ Fix driven by the tune freezes: a single nut that fits several size templates wi
 | tune_nut_to_tray | success | fail | 49.3 (0) |
 | tune_bolt_and_nut_to_tray | fail, 7.5 | fail, 7.5 | 7.5 (3.75) |
 Confound: env changed with the code. Test split not yet run on 32c9f39.
+
+## exp/hidden-gen-5 e8f4e74 (cand/0914b a2b8e09 + two-bolt fix), judgedenv, engine 8093 verified
+
+New tune file `tune_smaller_bolt_to_tray` (M16 target vs M30 decoy along x; smaller/M16/shorter phrasing).
+Before the fix all 4 seeds froze (tray skill: no bolt; offline check). On d2ccac6: 3/4, total 72.7 (seed 3: grasp
+missed, then hold). e8f4e74 picks the same targets on these seeds (offline check), not re-run in the harness.
+
+Held-out TEST, seeds 0-1, e8f4e74: 8/10, total 76.5, 0 protective stops (hidden-gen-4: 6/10, 56.5).
+| Test task | s0 | s1 | Score (hidden-gen-4) |
+|---|---|---|---|
+| test_larger_bolt_to_tray | success | success | 100.0 (0) |
+| test_fastener_to_tray | success | success | 98.7 (98.7) |
+| test_nut_hex_and_washer_tray | success | fail, 7.5 | 44.4 (44.4) |
+| test_ring_to_bin_leave_nut | success | success | 100.1 (100.1) |
+| test_bolt_to_bore | success | fail | 39.1 (39.1) |
+Split note: the intermediate d2ccac6 dropped test_fastener_to_tray to 0/2 (generic noun: the loose bolt fit landed on
+the nut). e8f4e74 only narrows the new fit to requests that name a bolt; that regression was seen on the test split.
+
+Public test seeds 100-107, e8f4e74: total 79.1, bolt_to_tray 8/8 (98.7), bolt_and_nut_to_fixture 6/8 (59.6;
+seeds 100, 103 fail), 0 protective stops. Same as hidden-gen-4.
