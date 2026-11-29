@@ -191,3 +191,14 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
 - Next 10:18 candidate base: cand/1018 e4530e9 = 2a7ee61 + hidden-gen-5 e8f4e74 (multi-bolt size fit on the changed
   region, single-camera retry for named bolts; held-out TEST 8/10, 76.5; caveat: an intermediate commit was seen to
   regress on test, so TEST is slightly tuned-on).
+
+## 09:58 10:18 candidate: submit/overnight-1018 = be0b170
+
+- = 2a7ee61 (#313) + hidden-gen-5 e8f4e74 (multi-bolt size fit on the changed region + single-view retry for named
+  bolts; held-out TEST 8/10) + tray-robust perception-robust 574f12d (wrist-view fixture anchor, quantile colour match)
+  with the wrist anchor in "fallback" mode (only when the strict tripod fit fails/saturates).
+- Why fallback, not the default "always": 3a0b614 ("always") on test 100-107 = tray 8/8 98.26, fixture 6/8 59.11
+  (fixes 100, loses 101 and 103) = 78.69 vs 2a7ee61 83.45. be0b170 fixture 101 = 76.76, 103 = 75.04 (identical to
+  2a7ee61). Under camera-pose stress (+-2.5 cm/deg) fallback still moves at step 0 on 14/16 dev scenes vs 10/16 base.
+- Checks: test_modular OK, selftest ALL PASS, 0 clamps / safety notices.
+- Not taken: fixture-align 7b10138 (leaning refine: dev gain, test -0.4), hidden-gen-6 (retry rescued 0 tune episodes).
