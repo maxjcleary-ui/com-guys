@@ -31,7 +31,7 @@ SURVEY_POINTS = ((np.array([.70, -.30, TABLE_Z]), .45), (np.array([.70, -.42, TA
 # Hull area (mm^2) of a part seen from the survey height, rectified at 12 mm: lying or on-edge nut, by size.
 NUT_AREAS = {24: (1000., 1500.), 30: (1450., 2550.), 36: (2600., 3700.)}
 BOLT_AREAS = {16: (700., 1900.), 24: (2300., 3500.), 30: (3600., 5600.)}
-GRIP_BELOW_HEAD = {16: .012, 24: .020, 30: .022}
+GRIP_BELOW_HEAD = {16: .012, 24: .030, 30: .050}
 INSERT_YAWS = np.deg2rad([90., 0., -90., 45., 135., -45., 180., -135., 60., 120., 30., 150., -30., -60., -120., -150.])
 FASTENERS = re.compile(r"\b(bolt|washer|nut)s?\b")
 TRAY_DESTINATION = re.compile(r"\b(?:in|into|to)\s+(?:the\s+)?tray\b")
