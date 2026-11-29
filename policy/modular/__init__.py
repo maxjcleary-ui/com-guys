@@ -328,7 +328,10 @@ class ModularPolicy(Policy):
         center, axis, _, _ = self.bolt_target
         _, home_rotation = self.motion.palm(HOME_Q)
         view = overhead(np.array([1., 0., 0.]), home_rotation[:, 0])
-        moves = self._moves(np.r_[center[:2], TABLE_Z + .30], view, near=False)
+        # A leaning bolt gets the top-down look only on the re-grasp after it slipped out: the first leaning grasp
+        # stays exactly as before, so seeds where it works keep their time.
+        leaning_first = axis[2] < -.45 and self.bolt_retries == 0
+        moves = None if leaning_first else self._moves(np.r_[center[:2], TABLE_Z + .30], view, near=False)
         if moves is None:
             return self._waypoint("approach", "top_grasp", near=False, settle=6)
         self._queue(moves, 8, "bolt_align", limit=12)
@@ -578,7 +581,7 @@ class ModularPolicy(Policy):
                 self.stage = self._next_skill()
         elif self.stage == "bolt_align":
             size = self.bolt_target[3]
-            if self.bolt_target[1][2] < -.45:  # leaning on the fixture face: correct it sideways only
+            if self.bolt_target[1][2] < -.45:  # leaning on the fixture face (re-grasp only): locate it from its head
                 _, length, head_height, flats, _, _ = BOLTS[size]
                 shifted = refine_leaning_bolt(observation["images"]["wrist"], observation["proprio"],
                                               self.bolt_target[0], self.bolt_target[1], length, head_height, flats)
