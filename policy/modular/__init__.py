@@ -74,6 +74,7 @@ class ModularPolicy(Policy):
         self.kind = None
         self.waypoints = {}
         self.attempts = 0
+        self.bolt_retries = 0
         self.bolt_observed = None
         self.bore_plan = None
         self.tray_pending = None
@@ -292,6 +293,38 @@ class ModularPolicy(Policy):
                 return True
         self.gripper = 1.
         return False
+
+    def _retry_bolt(self, observation=None):
+        """The bolt for the bore was lost (missed grasp, or it slipped out while being pulled off the fixture).
+        Once per episode: open, lift, look down where it was and grasp it again as a lying bolt, instead of
+        holding for the rest of the episode. Returns False when no retry is left."""
+        if self.kind != "bore" or self.bolt_retries >= 1 or getattr(self, "bolt_target", None) is None:
+            return False
+        self.bolt_retries += 1
+        self.gripper = 1.
+        self.bolt_reseek_pending = True
+        self._waypoint("lift", "bolt_reseek", near=True, settle=8)
+        return True
+
+    def _reseek_bolt(self, observation):
+        """After a lost bolt: perceive it again from the side cameras (it may still lean on the fixture); if that
+        finds nothing, assume it fell flat where it was and look down at it with the wrist camera."""
+        center, axis, bore, size = self.bolt_target
+        again = bolt_target(observation.get("images", {}), observation.get("goal", {}), size)
+        if again is not None and again[3] == size and np.linalg.norm(np.asarray(again[0])[:2] - center[:2]) < .06:
+            self.bolt_target[0], self.bolt_target[1] = np.array(again[0], dtype=float), np.array(again[1], dtype=float)
+        else:
+            flat = np.r_[axis[:2], 0.]
+            if np.linalg.norm(flat) < .2:
+                flat = np.array([1., 0., 0.])
+            self.bolt_target[0] = np.r_[center[:2], TABLE_Z + .45 * BOLTS[size][3]]
+            self.bolt_target[1] = unit(flat)
+        if self.bolt_target[1][2] < -.45:  # still leaning: no top-down view, plan the leaning grasp directly
+            if self._plan_bolt() and self._plan_insertion():
+                return self._waypoint("approach", "top_grasp", near=False, settle=6)
+            self.stage = "hold"
+            return
+        self._view_bolt()
 
     def _view_bolt(self):
         center, axis, _, _ = self.bolt_target
@@ -581,8 +614,12 @@ class ModularPolicy(Policy):
         elif self.stage == "close":
             self.gripper = 0.
             self._queue([], 20, "grasp_check", limit=4)
+        elif self.stage == "bolt_reseek":
+            self._reseek_bolt(observation)
         elif self.stage == "grasp_check":
-            if not self._grasped(observation):
+            if not self._grasped(observation) and self._retry_bolt():
+                pass
+            elif not self._grasped(observation):
                 self.gripper = 1.
                 retry = self.kind == "washer" and self.attempts < 2
                 self._waypoint("lift", "top_grasp" if retry else finish, near=True, settle=8)
@@ -591,10 +628,14 @@ class ModularPolicy(Policy):
             else:
                 self._waypoint("lift", "lift_check", near=True, settle=8)
         elif self.stage == "extracted":
+            if not self._grasped(observation) and self._retry_bolt():
+                return
             if not self._grasped(observation):
                 self.gripper = 1.
             self._waypoint("lift", "lift_check" if self.gripper == 0. else "hold", near=True, settle=8)
         elif self.stage == "lift_check":
+            if not self._grasped(observation) and self._retry_bolt():
+                return
             if not self._grasped(observation):
                 self.gripper = 1.
                 self.stage = finish

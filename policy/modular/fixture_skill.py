@@ -97,6 +97,11 @@ def nut_target(images, goal, size, require_goal=False):
         if metric_goal is None:
             return None
     candidate = fits.get(metric_goal)
+    if candidate is None and not size and len(fits) == 1:
+        # "The nut" with one nut on the table: the goal view sets its size; a silhouette size fit can be fooled
+        # (a nut on its edge or partly hidden fits as another size). Its centre and yaw still locate it, and the
+        # wrist camera refines it before the grasp.
+        candidate = next(iter(fits.values()))
     if candidate is None or max(f[0] for f in fits.values()) - candidate[0] > .03:
         return None
     _, center, yaw = candidate
