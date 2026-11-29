@@ -14,7 +14,7 @@ from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
 from .upright import refine_standing, stand_grip, upright_bolt
 from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, retry_balanced, unit
-from .wrist import BLOCK_TOP, BOLT_SPAN, find_bore_arcs, find_pocket, refine_bolt, refine_nut
+from .wrist import BLOCK_TOP, BOLT_SPAN, find_bore_arcs, find_pocket, refine_bolt, refine_leaning_bolt, refine_nut
 
 ZERO = np.zeros(6)
 PAD_HALF_WIDTH = .0135  # Robotiq 2F-140 pad box half-size along the gripped bolt's axis
@@ -321,18 +321,13 @@ class ModularPolicy(Policy):
                 flat = np.array([1., 0., 0.])
             self.bolt_target[0] = np.r_[center[:2], TABLE_Z + .45 * BOLTS[size][3]]
             self.bolt_target[1] = unit(flat)
-        if self.bolt_target[1][2] < -.45:  # still leaning: no top-down view, plan the leaning grasp directly
-            if self._plan_bolt() and self._plan_insertion():
-                return self._waypoint("approach", "top_grasp", near=False, settle=6)
-            self.stage = "hold"
-            return
         self._view_bolt()
 
     def _view_bolt(self):
         center, axis, _, _ = self.bolt_target
         _, home_rotation = self.motion.palm(HOME_Q)
         view = overhead(np.array([1., 0., 0.]), home_rotation[:, 0])
-        moves = None if axis[2] < -.45 else self._moves(np.r_[center[:2], TABLE_Z + .30], view, near=False)
+        moves = self._moves(np.r_[center[:2], TABLE_Z + .30], view, near=False)
         if moves is None:
             return self._waypoint("approach", "top_grasp", near=False, settle=6)
         self._queue(moves, 8, "bolt_align", limit=12)
@@ -582,10 +577,17 @@ class ModularPolicy(Policy):
                 self.stage = self._next_skill()
         elif self.stage == "bolt_align":
             size = self.bolt_target[3]
-            found = refine_bolt(observation["images"]["wrist"], observation["proprio"], self.bolt_target[0],
-                                BOLTS[size][3])
-            if found is not None and abs(found[2] - BOLT_SPAN[size] - 3.) < 10.:
-                self.bolt_target[0], self.bolt_target[1] = found[0], found[1]
+            if self.bolt_target[1][2] < -.45:  # leaning on the fixture face: correct it sideways only
+                _, length, head_height, flats, _, _ = BOLTS[size]
+                shifted = refine_leaning_bolt(observation["images"]["wrist"], observation["proprio"],
+                                              self.bolt_target[0], self.bolt_target[1], length, head_height, flats)
+                if shifted is not None:
+                    self.bolt_target[0] = shifted
+            else:
+                found = refine_bolt(observation["images"]["wrist"], observation["proprio"], self.bolt_target[0],
+                                    BOLTS[size][3])
+                if found is not None and abs(found[2] - BOLT_SPAN[size] - 3.) < 10.:
+                    self.bolt_target[0], self.bolt_target[1] = found[0], found[1]
             if self._plan_bolt() and self._plan_insertion():
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
             else:

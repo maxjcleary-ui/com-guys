@@ -295,3 +295,52 @@ def find_bore_arcs(image, proprio, guess, diameter, reach=40, prior_sigma=25.):
     if peak < 2. * np.median(edges[valid]) + 2.:
         return None
     return np.array(guess[:2]) + (np.array([x, y]) - reach) * .001, float(peak)
+
+
+def refine_leaning_bolt(image, proprio, center, axis, length, head_height, flats, reach=30):
+    """Centre of a bolt leaning head-down on the fixture face, from a top-down wrist view, or None.
+
+    The side cameras misplace a leaning bolt mostly along its own plan-view direction (19 mm on dev seed 3),
+    which puts the pads 16 mm off along the approach, on the bare shank. The head rests on the table, so the
+    silhouette's far end on the head side, rectified at head height, is free of parallax: locate the head from
+    it and step back along the side-camera axis to the centre. The axis is kept. Detection only."""
+    axis = np.asarray(axis, dtype=float)
+    flat = axis[:2]
+    if np.linalg.norm(flat) < .2:
+        return None
+    flat = flat / np.linalg.norm(flat)
+    across = np.array([-flat[1], flat[0]])
+    plane = TABLE_Z + .5 * flats
+    head_guess = np.asarray(center[:2]) + .5 * length * flat * np.linalg.norm(axis[:2])
+    half = reach + 45
+    patch, valid = rectify(image, proprio, np.r_[head_guess, plane], plane, half)
+    if patch is None:
+        return None
+    mask, _ = bright_mask(patch)
+    mask &= valid.astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    best = None
+    for index in range(1, count):
+        if not 150 < stats[index, cv2.CC_STAT_AREA] < 4000:
+            continue
+        offset = centroids[index] - half
+        if abs(offset @ across) <= 20 and abs(offset @ flat) <= reach + 20 and (
+                best is None or np.linalg.norm(offset) < np.linalg.norm(best[1])):
+            best = (index, offset)
+    if best is None:
+        return None
+    ys, xs = np.nonzero(labels == best[0])
+    points = np.column_stack((xs, ys)).astype(np.float64) - half
+    _, vectors = np.linalg.eigh(np.cov(points.T))
+    if abs(vectors[:, 1] @ flat) < np.cos(np.deg2rad(35)):
+        return None
+    t = points @ flat
+    # Far edge of the head on the table, back to the head's centre (its plan-view half extent), then to the bolt.
+    edge = np.percentile(t, 98) * .001
+    head_extent = .5 * (flats * abs(axis[2]) + head_height * np.linalg.norm(axis[:2]))
+    head_xy = head_guess + (edge - head_extent) * flat
+    xy = head_xy - .5 * length * axis[:2]
+    if np.linalg.norm(xy - np.asarray(center[:2])) > .035:
+        return None
+    return np.r_[xy, center[2]]
