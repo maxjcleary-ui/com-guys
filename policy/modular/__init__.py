@@ -13,6 +13,7 @@ from .grounding import LEAVE, SEAT, tray_requests
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
 from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit
+from .diag import explain
 from .wrist import BLOCK_TOP, BOLT_SPAN, find_pocket, refine_bolt, refine_nut
 
 ZERO = np.zeros(6)
@@ -388,6 +389,8 @@ class ModularPolicy(Policy):
             if request is not None:
                 self.bolt_observed = bolt_target(observation.get("images", {}), observation.get("goal", {}), request,
                                                  exclude=self.nut_plan[0] if nut_configured else None)
+            if (size is not None and not nut_configured) or (request is not None and self.bolt_observed is None):
+                self._note("why: " + explain(observation.get("images", {}), observation.get("goal", {})))
             self._note("parse nut=%s%s bore=%s%s tray=%s" % (
                 size, "" if size is None else ("(found m%d)" % self.nut_plan[4] if nut_configured else "(not found)"),
                 request, "" if request is None else ("(found m%d %s)" % (
@@ -544,7 +547,8 @@ class ModularPolicy(Policy):
                 print(f"[cg] ep{self.episodes} task={observation.get('task_id')} | {observation.get('instruction', '')[:110]}",
                       flush=True)
             self._advance(observation)
-            if self.stage != before or self.notes:
+            routine = self.stage in ("close", "grasp_check", "lift_check", "release", "retreat", "open")
+            if (self.stage != before and not routine) or self.notes:
                 width = observation.get("proprio", {}).get("gripper", -1.)
                 print(f"[cg] ep{self.episodes} s{step} {before}>{self.stage} k={self.kind} g={width:.2f} "
                       + "; ".join(self.notes), flush=True)

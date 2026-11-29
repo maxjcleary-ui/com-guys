@@ -86,9 +86,19 @@ def nut_target(images, goal, size):
     targets = {m: np.r_[fixture[:2] + rotation @ local, TABLE_Z + .115]
                for m, (_, _, local) in NUTS.items()}
     metric_goal = goal_nut_size(cameras, goal_masks, targets)
-    if metric_goal is None or (size and metric_goal != size):
+    if metric_goal is not None and size and metric_goal != size:
         return None
     fits = fit_nuts(cameras, nut_templates(cameras, current, goals))
+    if metric_goal is None:
+        # The goal pictures did not show which pocket is filled. A named size settles it; otherwise use the
+        # one nut size that fits the moved part clearly better than the others.
+        if size:
+            metric_goal = size
+        else:
+            ranked = sorted(fits.items(), key=lambda item: item[1][0], reverse=True)
+            if not ranked or (len(ranked) > 1 and ranked[0][1][0] - ranked[1][1][0] < .03):
+                return None
+            metric_goal = ranked[0][0]
     candidate = fits.get(metric_goal)
     if candidate is None or max(f[0] for f in fits.values()) - candidate[0] > .03:
         return None

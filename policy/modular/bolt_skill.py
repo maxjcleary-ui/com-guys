@@ -39,10 +39,15 @@ def bore_request(instruction):
 
 
 def bolt_contours(current, goal):
+    # Judged current frames are JPEG quality 80 and goal frames 90: smooth both before differencing so block
+    # noise does not make speckle contours, and drop isolated specks with an opening.
+    current = cv2.GaussianBlur(current, (5, 5), 0)
+    goal = cv2.GaussianBlur(goal, (5, 5), 0)
     gray = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY).astype(np.int16)
     background = cv2.cvtColor(goal, cv2.COLOR_BGR2GRAY).astype(np.int16)
     mask = ((gray - background > 8) & (current.max(axis=2) - current.min(axis=2) < 48) & (gray > 50))
-    mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     return [c for c in contours if 65 < cv2.contourArea(c) < 2800]
 
@@ -164,8 +169,8 @@ def bolt_target(images, goal, request, exclude=None):
         metric = fits[0][1]
     else:
         metric = metric_goal
-    matches = [f for f in fits if f[1] == metric]
-    if len(matches) != 1:
+    matches = sorted((f for f in fits if f[1] == metric), key=lambda f: f[0], reverse=True)
+    if not matches or (len(matches) > 1 and matches[0][0] - matches[1][0] < .06):
         return None
     _, _, center, axis = matches[0]
     return center, axis, targets[metric], metric
