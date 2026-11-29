@@ -138,12 +138,22 @@ class ModularPolicy(Policy):
         place_orientation = overhead(self.scene.tray_axis, orientation[:, 0])
         lift = grasp + .22 * UP + away
         tray_high = self.scene.tray + .37 * UP
+        drop = self.scene.tray + drop_height * UP
+        if part.pose == "leaning":
+            # Release with the head's lowest corner just off the floor; it then tips over along the tray, its
+            # tip ending about 3 cm beyond the release point, so release 3 cm back toward the head.
+            axis = place_orientation @ (orientation.T @ part.axis)
+            lowest = .0593 * abs(axis[2]) + .0266 * np.sqrt(max(0., 1. - axis[2] ** 2))
+            head = np.r_[axis[:2], 0.]
+            back = .03 * unit(head) if np.linalg.norm(head) > .1 else np.zeros(3)
+            drop = self.scene.tray + back + (.125 + lowest + .004) * UP
+            tray_high = tray_high + back
         self.waypoints = {
             "approach": (grasp + .17 * UP, orientation),
             "top_grasp": (grasp, orientation),
             "lift": (lift, orientation),
             "transport": (tray_high, place_orientation),
-            "place_tray": (self.scene.tray + drop_height * UP, place_orientation),
+            "place_tray": (drop, place_orientation),
             "retreat": (tray_high, place_orientation),
         }
         return True
