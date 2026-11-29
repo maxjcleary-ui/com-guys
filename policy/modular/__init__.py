@@ -24,7 +24,7 @@ LEVEL_CAMERA = np.array([[np.cos(CAMERA_TILT), 0., np.sin(CAMERA_TILT)], [0., 1.
                          [-np.sin(CAMERA_TILT), 0., np.cos(CAMERA_TILT)]])
 POCKET_FLATS = {24: .041, 30: .051, 36: .060}
 PUSH_HEIGHT = .165  # palm height while sweeping a standing nut over: closed fingertips 27 mm above the table
-INSERT_YAWS = np.deg2rad([90., 0., -90., 45., 135., -45., 180., -135.])
+INSERT_YAWS = np.deg2rad([90., 0., -90., 45., 135., -45., 180., -135., 60., 120., 30., 150., -30., -60., -120., -150.])
 FASTENERS = re.compile(r"\b(bolt|washer|nut)s?\b")
 TRAY_DESTINATION = re.compile(r"\b(?:in|into|to)\s+(?:the\s+)?tray\b")
 
@@ -300,7 +300,17 @@ class ModularPolicy(Policy):
         _, _, tip_span, up, _ = self.bore_plan
         refined = self.bore_refined
         self.insert_options = []
-        for yaw in INSERT_YAWS:
+        # The fingers open sideways, level with anything already seated on the block. Prefer directions
+        # whose opening axis does not point at the pocket this episode's nut went into.
+        yaws = list(INSERT_YAWS)
+        if self.nut_plan is not None:
+            toward = unit(np.r_[self.nut_plan[2][:2] - refined[:2], 0.])
+            def sweeps(yaw):
+                # Opening axis pointing at the nut, or the palm (behind the fingers) hanging over it.
+                return (abs(-np.sin(yaw) * toward[0] + np.cos(yaw) * toward[1]) > .55
+                        or -(np.cos(yaw) * toward[0] + np.sin(yaw) * toward[1]) > .3)
+            yaws = [y for y in yaws if not sweeps(y)] + [y for y in yaws if sweeps(y)]
+        for yaw in yaws:
             inward = np.array([np.cos(yaw), np.sin(yaw), 0.])
             orientation = np.column_stack((up, np.cross(inward, up), inward))
             point = refined - .127 * inward
