@@ -6,6 +6,7 @@ import numpy as np
 from .bolt_skill import BOLTS
 from .fixture_skill import NUTS, fit_nuts, foreground, hex_prism, nut_templates
 from .motion import TABLE_Z
+from .upright import upright_bolt
 from .vision import (ANGLES, CAMERAS, TRAY_CENTER, TRAY_FLOOR, Camera, Part, Scene, Template, box, decode,
                      localize_fixture, localize_part, yaw_matrix)
 
@@ -70,10 +71,19 @@ def tray_target(images, goal, requests):
             if washer is not None:
                 candidates.append((washer, 33))
         if requested_kind in (None, "bolt"):
+            bolts = []
             for size, geometry in BOLTS.items():
                 bolt = localize_part(cameras, current, goals, "bolt", geometry[:4])
                 if bolt is not None:
-                    candidates.append((bolt, size))
+                    bolts.append((bolt, size))
+            if not bolts:
+                # Not lying: one standing or leaning bolt of the requested (or any single) size.
+                sizes = [requested_size] if requested_size in BOLTS else list(BOLTS)
+                for size in sizes:
+                    bolt = upright_bolt(cameras, current, goals, fixture, None, size)
+                    if bolt is not None:
+                        bolts.append((bolt, size))
+            candidates.extend(bolts)
         if requested_kind in (None, "nut"):
             if nuts is None:
                 nuts = fit_nuts(cameras, nut_templates(cameras, current, goals))
