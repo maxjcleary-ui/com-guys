@@ -14,6 +14,7 @@ from .motion import TABLE_Z
 from .vision import Camera, decode, yaw_matrix
 
 BLOCK_TOP = TABLE_Z + .115
+BORE_CHAMFER = .008
 # Fixture-local bore centres (m) and bore diameters (m); the mouth chamfer adds 8 mm to the radius.
 BORES = {16: ((.0072, .0035), .020), 24: ((.0072, .0860), .028), 30: ((.0072, -.0825), .035)}
 
@@ -261,3 +262,36 @@ def refine_bolt(image, proprio, guess, flats, reach=45):
     middle = mean + along * .5 * (low + high)
     xyz = np.r_[np.array(guess[:2]) + (middle - half) * .001, TABLE_Z + .45 * flats]
     return xyz, np.r_[along, 0.], float(span)
+
+
+def find_bore_arcs(image, proprio, guess, diameter, reach=40, prior_sigma=25.):
+    """Centre (x, y) of a bore within reach mm of guess, from its wall edge on the block's top face, or None.
+
+    The edge circle is scored in 8 arcs and a candidate is ranked by its third-weakest arc, so the straight
+    edges of the gripper's shadow (which can cover half the mouth) cannot outscore a mostly visible circle.
+    Candidates are weighted by a Gaussian prior around guess. Detection only."""
+    radius = 500 * diameter
+    pad = int(np.ceil(radius)) + 6
+    half = reach + pad
+    # The wall's top edge is at the foot of the 8 mm 45-degree chamfer: rectify on that plane, not the block face,
+    # or the tilted wrist camera's parallax shifts the circle by ~3 mm.
+    patch, valid = rectify(image, proprio, guess, BLOCK_TOP - BORE_CHAMFER, half)
+    if patch is None:
+        return None
+    gray = cv2.GaussianBlur(cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY).astype(np.float32), (5, 5), 1.2)
+    edges = np.hypot(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3))
+    edges[~valid] = 0.
+    size = 2 * pad + 1
+    arcs = []
+    for k in range(8):
+        kernel = np.zeros((size, size), np.float32)
+        cv2.ellipse(kernel, (pad, pad), (int(round(radius)), int(round(radius))), 0, 45 * k, 45 * (k + 1), 1., 2)
+        arcs.append(cv2.filter2D(edges, -1, kernel / kernel.sum(), borderType=cv2.BORDER_CONSTANT))
+    score = np.sort(np.stack(arcs), axis=0)[2]
+    window = score[pad:pad + 2 * reach + 1, pad:pad + 2 * reach + 1]
+    grid = np.arange(-reach, reach + 1, dtype=np.float32)
+    window = window * np.exp(-(grid[:, None] ** 2 + grid[None, :] ** 2) / (2 * prior_sigma ** 2))
+    _, peak, _, (x, y) = cv2.minMaxLoc(window)
+    if peak < 2. * np.median(edges[valid]) + 2.:
+        return None
+    return np.array(guess[:2]) + (np.array([x, y]) - reach) * .001, float(peak)

@@ -14,9 +14,10 @@ from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
 from .upright import refine_standing, stand_grip, upright_bolt
 from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit
-from .wrist import BLOCK_TOP, BOLT_SPAN, find_pocket, refine_bolt, refine_nut
+from .wrist import BLOCK_TOP, BOLT_SPAN, find_bore_arcs, find_pocket, refine_bolt, refine_nut
 
 ZERO = np.zeros(6)
+PAD_HALF_WIDTH = .0135  # Robotiq 2F-140 pad box half-size along the gripped bolt's axis
 UP = np.array([0., 0., 1.])
 # Wrist camera centre in the palm frame, and the palm tilt that points its optical axis straight down.
 WRIST_CAMERA = np.array([-.1103, .014, -.0665])
@@ -324,7 +325,10 @@ class ModularPolicy(Policy):
         along = axis if axis @ current_orientation[:, 0] >= 0 else -axis
         approach = unit(-UP + axis[2] * axis)
         orientation = np.column_stack((along, np.cross(approach, along), approach))
-        grab_offset = .5 * (length - head_height) - .012
+        # Grip the shank with the pads (27 mm wide) clear of the head: centred 12 mm from the head they overlap
+        # it by 1.5 mm, and on M24/M30 the jaws then stop on the head's flats (0.33 / 0.41, outside the grasp
+        # band). M16 keeps its 12 mm: the public task's insertion is tuned on it.
+        grab_offset = .5 * (length - head_height) - (.012 if size == 16 else PAD_HALF_WIDTH + .004)
         grip = center + grab_offset * axis - .127 * approach
         extract = grip - .055 * approach if axis[2] < -.45 else None
         lift = grip + .14 * UP if extract is None else extract + .13 * UP
@@ -344,7 +348,16 @@ class ModularPolicy(Policy):
 
     def _align_bore(self, observation):
         bore, mouth, tip_span, up, _ = self.bore_plan
-        refined = refine_bore(observation["images"]["wrist"], observation["proprio"], bore, mouth)
+        refined = None
+        if self.bore_plan[-1] != 16:
+            # M24/M30: the old ring filter missed the bore by 7-23 mm (the gripper's shadow over the mouth, and
+            # parallax). Fit the wall edge in arcs over +-40 mm; a weak fit (shadow over half the mouth) falls back.
+            # M16 keeps the search its public-task insertion is tuned on.
+            found = find_bore_arcs(observation["images"]["wrist"], observation["proprio"], bore, mouth)
+            if found is not None and found[1] >= 60.:
+                refined = np.r_[found[0], bore[2]]
+        if refined is None:
+            refined = refine_bore(observation["images"]["wrist"], observation["proprio"], bore, mouth)
         if refined is None:
             return False
         self.bore_refined = refined
@@ -371,7 +384,9 @@ class ModularPolicy(Policy):
             orientation = np.column_stack((up, np.cross(inward, up), inward))
             point = refined - .127 * inward
             above = point + (tip_span + .105) * UP
-            drop = point + (tip_span - .012) * UP
+            # Release with the tip 12 mm into the mouth (M16, tuned) or 30 mm (M24/M30: 3 mm past the 8 mm chamfer
+            # let a tall bolt topple out of its bore once released).
+            drop = point + (tip_span - (.012 if self.bore_plan[-1] == 16 else .030)) * UP
             q = self.motion.solve(self.commanded, above, orientation)
             if q is not None and self.motion.solve(q, drop, orientation) is not None:
                 self.insert_options.append((above, drop, orientation))
