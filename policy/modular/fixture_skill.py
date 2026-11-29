@@ -92,7 +92,15 @@ def nut_target(images, goal, size, require_goal=False):
         return None
     if metric_goal is not None and size and metric_goal != size:
         return None
-    fits = fit_nuts(cameras, nut_templates(cameras, current, goals))
+    masks = nut_templates(cameras, current, goals)
+    fits = fit_nuts(cameras, masks)
+    wanted = metric_goal or size
+    if not fits and wanted:
+        # A nut near the left image's edge can fall just under the strict left score; accept a weaker left view
+        # only for the size the goal views (or the text) asked for, and only when that size is also the best relaxed fit.
+        relaxed = fit_nuts(cameras, masks, left_min=.30, right_min=.60)
+        if wanted in relaxed and max(f[0] for f in relaxed.values()) - relaxed[wanted][0] <= .03:
+            fits = {wanted: relaxed[wanted]}
     if metric_goal is None:
         # No goal-view vote: the text's size, else the nut's own size (its matching pocket).
         metric_goal = size or (max(fits, key=lambda m: fits[m][0]) if fits else None)
@@ -110,7 +118,7 @@ def nut_target(images, goal, size, require_goal=False):
     return center, yaw, targets[metric_goal], fixture[2] + np.pi / 2, metric_goal
 
 
-def fit_nuts(cameras, masks):
+def fit_nuts(cameras, masks, left_min=.50, right_min=.61):
     fits = {}
     for metric, (flats, thickness, _) in NUTS.items():
         z = TABLE_Z + thickness / 2
@@ -134,6 +142,6 @@ def fit_nuts(cameras, masks):
                                 options={"maxiter": 9, "ftol": .002, "xtol": .015})
                        for yaw in starts), key=lambda f: f.fun)
             score, left, right, center = evaluate(fit.x, details=True)
-            if left > .50 and right > .61 and (metric not in fits or score > fits[metric][0]):
+            if left > left_min and right > right_min and (metric not in fits or score > fits[metric][0]):
                 fits[metric] = score, center, fit.x[2]
     return fits
