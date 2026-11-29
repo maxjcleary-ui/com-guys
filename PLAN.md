@@ -68,6 +68,7 @@ task-pack format, engine unchanged). Seeds 0-3 for every task. Each file has a p
 | tune_nut_to_hex | M30 nut to its pocket, "align ... with its matching pocket" | tune |
 | tune_bolt_to_bore | M30 bolt to its bore, no size named | tune |
 | tune_smaller_part_to_tray | generic noun + relative size, M24 vs M36 nut, decoy | tune |
+| tune_smaller_bolt_to_tray | two bolts (M16 target, M30 decoy) laid out along x, smaller/M16/shorter phrasing (added 08:45 for the two-bolt class) | tune |
 | test_bolt_to_bore | M24 bolt to its bore, "align this fastener with its matching hole" | test |
 | test_larger_bolt_to_tray | larger/bigger/longer of two bolts to tray, decoy | test |
 | test_nut_hex_and_washer_tray | M24 nut to pocket + washer to tray | test |

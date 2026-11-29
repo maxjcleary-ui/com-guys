@@ -1,0 +1,60 @@
+{
+ "task_id": "hg_tune_smaller_bolt_to_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "description": "HG tune. Two bolts of different sizes (M16 target, M30 decoy) laid out along x; size phrase picks the target.",
+ "instructions": [
+  "Put the smaller bolt in the tray.",
+  "Move the M16 bolt to the tray and leave the big one.",
+  "Place the shorter of the two bolts in the tray."
+ ],
+ "parts": [
+  {
+   "id": "small",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.6,
+     -0.3
+    ],
+    "jitter": [
+     0.02,
+     0.03
+    ],
+    "yaw_deg": 90,
+    "yaw_jitter_deg": 30
+   }
+  },
+  {
+   "id": "big",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.84,
+     -0.3
+    ],
+    "jitter": [
+     0.02,
+     0.03
+    ],
+    "yaw_deg": 90,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "small",
+   "seat": "tray"
+  }
+ ],
+ "decoys": [
+  {
+   "part": "big",
+   "not_in": [
+    "tray"
+   ]
+  }
+ ],
+ "spawn_swap": true
+}
