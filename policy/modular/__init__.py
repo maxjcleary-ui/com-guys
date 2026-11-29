@@ -122,6 +122,7 @@ class ModularPolicy(Policy):
         self.survey_need = None
         self.survey_blobs = []
         self.washer_hole = None
+        self.release_lowered = True
         self.tray_surveyed = False
         self.bolt_first = False
         self.nut_deferred = False
@@ -1119,7 +1120,7 @@ class ModularPolicy(Policy):
                     self.release_lowered = False
                     self._queue([], 10, "release", limit=4)
                     return
-                if self.bore_plan[-1] != 16 and 0. < self.gripper < 1. and not getattr(self, "release_lowered", True):
+                if self.bore_plan[-1] != 16 and 0. < self.gripper < 1. and not self.release_lowered:
                     # Then lower the hanging bolt until the fingers are just above the block: with 60 mm of shank
                     # in the bore it cannot tip, so the head slips off the opening fingers and the bolt seats.
                     self.release_lowered = True
