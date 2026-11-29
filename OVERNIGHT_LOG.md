@@ -28,3 +28,21 @@ Next: resubmit 075cfdd as the verified baseline; then handle upright bolts.
 - All four exp/ sessions told to rebase onto overnight/modular-v2 @44fada0, now the baseline.
 
 Next: read #227's score (~03:00); compare session reports at 03:33; next slot ~03:43.
+
+## 07:20 catch-up (the Mac slept or stalled 03:00-07:10; ticks fired 3.5 h late, 4 slots lost)
+
+- Run #227 (44fada0, by the parallel session): **13.16**. bolt_to_tray 99.82 (4/4); bolt_and_nut_to_fixture 4.06
+  (0/4, partial 7.5 / 0 / 8.7 / 0); hidden 0 / 0.94 / 0 / 0. The local "20/24 fixture" claim did not hold when judged.
+- Baseline 075cfdd, given harness, test 100-107: bolt_to_tray 62.4 pts (5/8), bolt_and_nut 14.0 pts (1/8). 0 stops.
+- Run #279 at 07:14: d9bf6d1 (44fada0 + diagnostics print), again submitted by the parallel session. User says the
+  orchestrator submits from now on; that session cannot receive my messages (permission mode differs).
+- Candidates:
+  - tray-robust `exp/tray-robust-v2` 2fc9024: claims bolt_to_tray 8/8 on 100-107. My recheck of the baseline's
+    failed seeds 100/102/104: 2/3 (102 still fails); selftest ALL PASS.
+  - hidden-gen d27c0b6: grounding by noun, leave-clauses, size relations. Held-out tune/test: nut-to-hex and
+    washer-to-container now succeed; bolt-to-bore fails at the transport plan.
+  - Merged both: `merge/0814` 53f0a64 (conflicts resolved: single lying-bolt fit, upright fallback). Selftest ALL PASS.
+    Test-split run in progress: /private/tmp/claude-501/dbg/m0814_test.err.
+- caffeinate -i running until 12:45 so idle sleep cannot stall the loop again.
+
+Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops; else 2fc9024.
