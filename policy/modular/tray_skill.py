@@ -7,7 +7,7 @@ from .bolt_skill import BOLTS
 from .fixture_skill import NUTS, fit_nuts, foreground, hex_prism, nut_templates
 from .grounding import size_relation
 from .motion import TABLE_Z
-from .upright import upright_bolt
+from .upright import fit_edge_nuts, upright_bolt
 from .vision import (ANGLES, CAMERAS, TRAY_CENTER, TRAY_FLOOR, Camera, Part, Scene, Template, box, decode,
                      localize_fixture, localize_part, yaw_matrix)
 
@@ -44,6 +44,36 @@ def resolve_round_part(candidates, template, tray, yaw):
         return candidates
     kind = "nut" if nut_score > washer_score else "washer"
     return [(part, size) for part, size in candidates if part.kind == kind]
+
+
+def nut_candidates(lying, edge, requested_size):
+    """Tray nut candidates: the lying fits within .03 of the best, or one nut on its edge.
+
+    Every size hypothesis lands on the same changed region, so co-located fits are one nut: keep the
+    requested size, else the best fit. A nut on a side flat must beat the best lying fit clearly.
+    """
+    best_lying = max((fit[0] for fit in lying.values()), default=0.)
+    best_edge = max((fit[0] for fit in edge.values()), default=0.)
+    if best_edge > best_lying + .08:
+        fits, pose = edge, "on_edge"
+    else:
+        fits, pose = {m: f for m, f in lying.items() if best_lying - f[0] <= .03}, "lying"
+    if not fits:
+        return []
+    centers = np.array([f[1][:2] for f in fits.values()])
+    if requested_size is None or requested_size in fits:
+        if np.ptp(centers, axis=0).max() < .025:
+            size = requested_size if requested_size in fits else max(fits, key=lambda m: fits[m][0])
+            fits = {size: fits[size]}
+    output = []
+    for size, (score, center, yaw) in fits.items():
+        if pose == "on_edge":
+            # Grip across the two faces: the gripper's x axis level and across the nut's axis.
+            axis = np.array([-np.sin(yaw), np.cos(yaw), 0.])
+        else:
+            axis = np.array([np.cos(yaw + np.pi / 2), np.sin(yaw + np.pi / 2), 0.])
+        output.append((Part("nut", center, axis, pose), size))
+    return output
 
 
 def tray_target(images, goal, requests, exclude=frozenset()):
@@ -89,12 +119,9 @@ def tray_target(images, goal, requests, exclude=frozenset()):
                         break
         if requested_kind in (None, "nut") and "nut" not in exclude:
             if nuts is None:
-                nuts = fit_nuts(cameras, nut_templates(cameras, current, goals))
-            for size, (score, center, yaw) in nuts.items():
-                if max(fit[0] for fit in nuts.values()) - score > .03:
-                    continue
-                axis = np.array([np.cos(yaw + np.pi / 2), np.sin(yaw + np.pi / 2), 0.])
-                candidates.append((Part("nut", center, axis), size))
+                masks = nut_templates(cameras, current, goals)
+                nuts = fit_nuts(cameras, masks), fit_edge_nuts(cameras, masks)
+            candidates.extend(nut_candidates(*nuts, requested_size))
         if requested_kind is None and relation is None:
             candidates = resolve_round_part(candidates, left or right, tray, fixture[2])
         if relation is not None and len(candidates) > 1:

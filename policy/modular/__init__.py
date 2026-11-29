@@ -78,6 +78,7 @@ class ModularPolicy(Policy):
         self.bore_plan = None
         self.tray_pending = None
         self.tray_nut_size = None
+        self.tray_request = None
         self.nut_plan = None
         self.bolt_target = None
         self.bore_refined = None
@@ -198,7 +199,8 @@ class ModularPolicy(Policy):
         tray_high = self.scene.tray + .285 * UP
         drop = self.scene.tray + (.203 if part.kind == "bolt" else .145) * UP
         if self.tray_nut_size is not None:
-            drop = self.scene.tray + (.129 + NUTS[self.tray_nut_size][1] / 2) * UP
+            flats, thickness, _ = NUTS[self.tray_nut_size]
+            drop = self.scene.tray + (.129 + (flats if part.pose == "on_edge" else thickness) / 2) * UP
         self.waypoints = {
             "approach": (lift, orientation),
             "top_grasp": (grasp, orientation),
@@ -525,6 +527,7 @@ class ModularPolicy(Policy):
                 self.stage = "hold"
             else:
                 self.scene, size, completed_request = target
+                self.tray_request = completed_request
                 self.tray_pending = [request for request in self.tray_pending if request != completed_request]
                 self.tray_nut_size = size if self.scene.part.kind == "nut" else None
                 self.bolt_size = size if self.scene.part.kind == "bolt" else 30
@@ -560,7 +563,8 @@ class ModularPolicy(Policy):
                 if refined is not None and np.linalg.norm(refined[:2] - point[:2]) < .03:
                     self.waypoints["top_grasp"] = (refined, orientation)
                     self.waypoints["lift"] = (refined + .22 * UP, orientation)
-            if self.kind == "washer" or (self.kind == "nut" and self.tray_nut_size is not None):
+            if self.kind == "washer" or (self.kind == "nut" and self.tray_nut_size is not None
+                                         and self.scene.part.pose != "on_edge"):
                 point, orientation = self.waypoints["top_grasp"]
                 image, proprio = observation["images"]["wrist"], observation["proprio"]
                 if self.kind == "washer":
@@ -583,11 +587,21 @@ class ModularPolicy(Policy):
             if not self._grasped(observation):
                 self.gripper = 1.
                 retry = self.kind == "washer" and self.attempts < 2
-                self._waypoint("lift", "top_grasp" if retry else finish, near=True, settle=8)
+                if (self.kind == "nut" and self.tray_nut_size is not None and self.attempts < 2
+                        and self.tray_request is not None):
+                    # A missed nut has often been pushed over: look again from home and pick it as it now lies.
+                    self.tray_pending = [self.tray_request] + list(self.tray_pending or [])
+                    self.tray_request = None
+                    self.waypoints["home"] = self.motion.palm(HOME_Q)
+                    self._waypoint("lift", "nut_rehome", near=True, settle=4)
+                else:
+                    self._waypoint("lift", "top_grasp" if retry else finish, near=True, settle=8)
             elif self.kind == "bore" and "extract" in self.waypoints:
                 self._waypoint("extract", "extracted", near=True, settle=8)
             else:
                 self._waypoint("lift", "lift_check", near=True, settle=8)
+        elif self.stage == "nut_rehome":
+            self._waypoint("home", "tray_start", near=False, settle=10)
         elif self.stage == "extracted":
             if not self._grasped(observation):
                 self.gripper = 1.
