@@ -17,7 +17,7 @@ NUTS = {
 HEX_ANGLES = np.arange(6) * np.pi / 3 + np.pi / 6
 HEX = np.column_stack((np.cos(HEX_ANGLES), np.sin(HEX_ANGLES))) / np.sqrt(3)
 NUT_REQUEST = re.compile(
-    r"\b(?:m(\d+)\s+)?(?:hex(?:agonal)?\s+)?nut\s+(?:in|inside|into|within)\s+"
+    r"\b(?:m(\d+)\s+)?(?:hex(?:agonal)?\s+)?nuts?\s+(?:in|inside|into|within)\s+"
     r"(?:(?:the|its|a)\s+)?(?:matching\s+)?(?:hex(?:agonal)?\s+(?:pocket|socket|recess)|pocket)\b"
 )
 

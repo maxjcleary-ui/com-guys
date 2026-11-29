@@ -17,10 +17,16 @@ BOLTS = {
 }
 BOLT_REQUEST = re.compile(
     r"\b(?:(?P<metric>m\d+)(?:\s*[x×]\s*\d+)?\s+(?:bolt|screw)"
-    r"|(?P<relative>smaller|shorter)(?:\s+(?:bolt|screw)|\s+of the two (?:bolts|screws))"
-    r"|(?:bolt|screw)(?P<nearer>\s+(?:nearer|closest to|nearest to) the tray))\b\s+"
+    r"|(?P<relative>smaller|shorter|smallest|shortest)(?:\s+(?:bolt|screw)|\s+of the (?:two|three) (?:bolts|screws))"
+    r"|(?P<large>larger|longer|bigger|largest|longest|biggest)(?:\s+(?:bolt|screw)|\s+of the (?:two|three) (?:bolts|screws))"
+    r"|(?:bolt|screw)(?P<nearer>\s+(?:nearer|closer|closest to|nearest to) the tray)"
+    r"|(?:bolt|screw)(?P<farther>\s+(?:farther|further|farthest|furthest) from the tray)"
+    r"|(?P<only>(?:the|a)\s+(?:bolt|screw)))\b\s+"
     r"(?:in|inside|into|within)\s+(?:(?:its|the|a)\s+)?(?:matching\s+)?(?:hole|bore)\b"
 )
+# bore_request codes besides a metric size: 0 smallest, -1 nearest the tray, -2 largest, -3 the one moved in the
+# goal pictures (a single bolt, or "the bolt"), -4 farthest from the tray.
+SMALLEST, NEAREST_TRAY, LARGEST, GOAL_BOLT, FARTHEST_TRAY = 0, -1, -2, -3, -4
 
 
 def bore_request(instruction):
@@ -32,9 +38,15 @@ def bore_request(instruction):
         metric = int(size[1:])
         return metric if metric in BOLTS else None
     if match["relative"]:
-        return 0
+        return SMALLEST
+    if match["large"]:
+        return LARGEST
     if match["nearer"]:
-        return -1
+        return NEAREST_TRAY
+    if match["farther"]:
+        return FARTHEST_TRAY
+    if match["only"]:
+        return GOAL_BOLT
     return None
 
 
@@ -159,9 +171,14 @@ def bolt_target(images, goal, request, exclude=None):
         metric = min(f[1] for f in fits)
         if metric_goal is not None and metric_goal != metric:
             return None
-    elif request == -1 and len({f[1] for f in fits}) > 1:
+    elif request == LARGEST and len({f[1] for f in fits}) > 1:
+        metric = max(f[1] for f in fits)
+        if metric_goal is not None and metric_goal != metric:
+            return None
+    elif request in (NEAREST_TRAY, FARTHEST_TRAY) and len({f[1] for f in fits}) > 1:
         tray = fixture[:2] + rotation @ [-.0735, 0.]
-        metric = min(fits, key=lambda value: np.linalg.norm(value[2][:2] - tray))[1]
+        pick = min if request == NEAREST_TRAY else max
+        metric = pick(fits, key=lambda value: np.linalg.norm(value[2][:2] - tray))[1]
         if metric_goal is not None and metric_goal != metric:
             return None
     elif metric_goal is None and request <= 0 and len({f[1] for f in fits}) == 1:

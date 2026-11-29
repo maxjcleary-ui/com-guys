@@ -31,6 +31,7 @@ SURVEY_POINTS = ((np.array([.70, -.30, TABLE_Z]), .45), (np.array([.70, -.42, TA
 # Hull area (mm^2) of a part seen from the survey height, rectified at 12 mm: lying or on-edge nut, by size.
 NUT_AREAS = {24: (1000., 1500.), 30: (1450., 2550.), 36: (2600., 3700.)}
 BOLT_AREAS = {16: (700., 1900.), 24: (2300., 3500.), 30: (3600., 5600.)}
+GRIP_BELOW_HEAD = {16: .012, 24: .020, 30: .022}
 INSERT_YAWS = np.deg2rad([90., 0., -90., 45., 135., -45., 180., -135., 60., 120., 30., 150., -30., -60., -120., -150.])
 FASTENERS = re.compile(r"\b(bolt|washer|nut)s?\b")
 TRAY_DESTINATION = re.compile(r"\b(?:in|into|to)\s+(?:the\s+)?tray\b")
@@ -284,9 +285,17 @@ class ModularPolicy(Policy):
                 matches = [c for c in candidates if c[0] == smallest]
                 if len(matches) == 1 and (smallest == min(BOLTS) or len({c[0] for c in candidates}) > 1):
                     choice = matches[0]
-            elif request == -1 and candidates:
+            elif request == -2 and candidates:
+                largest = max(c[0] for c in candidates)
+                matches = [c for c in candidates if c[0] == largest]
+                if len(matches) == 1 and (largest == max(BOLTS) or len({c[0] for c in candidates}) > 1):
+                    choice = matches[0]
+            elif request == -3 and len(candidates) == 1:
+                choice = candidates[0]
+            elif request in (-1, -4) and len(candidates) > 1:
                 tray = fixture[:2] + rotation @ TRAY_CENTER
-                choice = min(candidates, key=lambda c: np.linalg.norm(c[1]["xy"] - tray))
+                pick = min if request == -1 else max
+                choice = pick(candidates, key=lambda c: np.linalg.norm(c[1]["xy"] - tray))
             if choice is not None:
                 size, b = choice
                 diameter, length, head_height, flats, local, _ = BOLTS[size]
@@ -359,7 +368,8 @@ class ModularPolicy(Policy):
         along = axis if axis @ current_orientation[:, 0] >= 0 else -axis
         approach = unit(-UP + axis[2] * axis)
         orientation = np.column_stack((along, np.cross(approach, along), approach))
-        grab_offset = .5 * (length - head_height) - .012
+        # Pads are 28 mm wide: M16 grips best tight to the head; the bigger heads catch the pads, so grip lower.
+        grab_offset = .5 * (length - head_height) - GRIP_BELOW_HEAD[size]
         grip = center + grab_offset * axis - .127 * approach
         extract = grip - .055 * approach if axis[2] < -.45 else None
         lift = grip + .14 * UP if extract is None else extract + .13 * UP
@@ -383,6 +393,8 @@ class ModularPolicy(Policy):
         if refined is None:
             return False
         self.bore_refined = refined
+        self._note("bore m%d at %.3f,%.3f (moved %.0f,%.0f mm)" % (self.bore_plan[-1], refined[0], refined[1],
+                                                                   *(1000 * (refined[:2] - bore[:2]))))
         return self._plan_insertion()
 
     def _plan_insertion(self):
@@ -629,6 +641,9 @@ class ModularPolicy(Policy):
             else:
                 self._waypoint("place_tray", "release", near=True, settle=8)
         elif self.stage == "release":
+            if self.kind == "bore":
+                palm, _ = self.motion.palm(self.commanded)
+                self._note("release palm at %.3f,%.3f,%.3f" % tuple(palm))
             self.gripper = 1.
             self._queue([], 22, "retreat", limit=4)
         elif self.stage == "retreat":
