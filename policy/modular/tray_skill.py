@@ -1,5 +1,7 @@
 """Localize a requested loose fastener with independent goal-tray evidence."""
 
+from dataclasses import replace
+
 import cv2
 import numpy as np
 
@@ -115,7 +117,8 @@ def tray_target(images, goal, requests, exclude=frozenset()):
                     fit = localize_part(cameras, current, goals, "bolt", BOLTS[size][:4],
                                         single_view=single_view, with_score=True)
                     if fit is not None:
-                        fits.append((fit[1], size, fit[0]))
+                        part = replace(fit[0], views=1) if single_view else fit[0]
+                        fits.append((fit[1], size, part))
                 if fits:
                     break
             if fits:

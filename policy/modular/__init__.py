@@ -14,7 +14,7 @@ from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
 from .upright import refine_standing, stand_grip, upright_bolt
 from .vision import set_wrist_fixture
-from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, retry_balanced, unit
+from .vision import FIXTURE_BOXES, TRAY_CENTER, Part, Scene, perceive, refine_round_part, refine_washer, retry_balanced, unit
 from .wrist import BLOCK_TOP, BOLT_SPAN, find_bore_arcs, find_pocket, refine_bolt, refine_nut
 
 ZERO = np.zeros(6)
@@ -329,6 +329,17 @@ class ModularPolicy(Policy):
             return
         self._view_bolt()
 
+    def _view_tray_bolt(self):
+        """A lying bolt fitted from one side camera: look straight down at the estimate with the wrist camera
+        before grasping (stage tray_bolt_check refines xy and yaw). False when the view pose is unreachable."""
+        _, home_rotation = self.motion.palm(HOME_Q)
+        view = overhead(np.array([1., 0., 0.]), home_rotation[:, 0])
+        moves = self._moves(np.r_[self.scene.part.center[:2], TABLE_Z + .30], view, near=False)
+        if moves is None:
+            return False
+        self._queue(moves, 8, "tray_bolt_check", limit=12)
+        return True
+
     def _view_bolt(self):
         center, axis, _, _ = self.bolt_target
         _, home_rotation = self.motion.palm(HOME_Q)
@@ -567,10 +578,30 @@ class ModularPolicy(Policy):
                 self.tray_pending = [request for request in self.tray_pending if request != completed_request]
                 self.tray_nut_size = size if self.scene.part.kind == "nut" else None
                 self.bolt_size = size if self.scene.part.kind == "bolt" else 30
-                if self._plan_tray():
+                part = self.scene.part
+                if part.kind == "bolt" and part.pose == "lying" and part.views == 1 and self._view_tray_bolt():
+                    pass
+                elif self._plan_tray():
                     self._waypoint("approach", "top_grasp", near=False, settle=6)
                 else:
                     self.stage = self._next_skill()
+        elif self.stage == "tray_bolt_check":
+            size = self.bolt_size if self.bolt_size in BOLTS else 30
+            guess = self.scene.part.center
+            found = refine_bolt(observation["images"]["wrist"], observation["proprio"], guess, BOLTS[size][3])
+            accepted = (found is not None and abs(found[2] - BOLT_SPAN[size] - 3.) < 10.
+                        and np.linalg.norm(np.asarray(found[0])[:2] - guess[:2]) < .06)
+            print(f"[policy] tray_bolt_check found={found is not None} accepted={accepted}"
+                  + (f" shift_mm={np.round((np.asarray(found[0])[:2] - guess[:2]) * 1000, 1).tolist()}"
+                     f" span={found[2]:.1f}" if found is not None else ""), flush=True)
+            if accepted:
+                self.scene = Scene(Part("bolt", np.r_[np.asarray(found[0], dtype=float)[:2], guess[2]],
+                                        unit(np.r_[np.asarray(found[1], dtype=float)[:2], 0.])),
+                                   self.scene.tray, self.scene.tray_axis)
+            if self._plan_tray():
+                self._waypoint("approach", "top_grasp", near=False, settle=6)
+            else:
+                self.stage = self._next_skill()
         elif self.stage == "bore_start":
             if self._configure_bolt_insertion():
                 self._waypoint("inspect", "bore_align", near=False, settle=8)

@@ -29,6 +29,7 @@ class Part:
     center: np.ndarray
     axis: np.ndarray
     pose: str = "lying"
+    views: int = 2  # side cameras the fit used; 1 = single-view fit, worth a wrist check before grasping
 
 
 @dataclass(frozen=True)
