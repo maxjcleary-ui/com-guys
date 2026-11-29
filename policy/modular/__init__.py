@@ -59,8 +59,13 @@ class ModularPolicy(Policy):
         self.motion = Motion()
         self.episode_id = None
 
+    def _note(self, text):
+        self.notes.append(text)
+
     def reset(self, episode_id):
         self.episode_id = episode_id
+        self.notes = []
+        self.episodes = getattr(self, "episodes", 0) + 1
         self.commanded = HOME_Q.copy()
         self.last_step = None
         self.actions_by_step = {}
@@ -361,11 +366,15 @@ class ModularPolicy(Policy):
                         q = q + np.sum([action["values"] for action in segment], axis=0)
                         moves.extend(segment)
                     if moves is not None:
+                        self._note("carry option %d of %d, lift %.3f, route %d" % (
+                            [o[0] is above for o in self.insert_options].index(True) + 1, len(self.insert_options),
+                            lift, routes.index(route) + 1))
                         self.waypoints.update(transport=(above, place_orientation),
                                               place_tray=(drop, place_orientation),
                                               retreat=(above, place_orientation))
                         self._queue(moves, 8, "place_tray", limit=3)
                         return
+        self._note("no carry path in %d options" % len(self.insert_options))
         self.stage = "hold"
 
     def _advance(self, observation):
@@ -379,6 +388,11 @@ class ModularPolicy(Policy):
             if request is not None:
                 self.bolt_observed = bolt_target(observation.get("images", {}), observation.get("goal", {}), request,
                                                  exclude=self.nut_plan[0] if nut_configured else None)
+            self._note("parse nut=%s%s bore=%s%s tray=%s" % (
+                size, "" if size is None else ("(found m%d)" % self.nut_plan[4] if nut_configured else "(not found)"),
+                request, "" if request is None else ("(found m%d %s)" % (
+                    self.bolt_observed[3], "leaning" if self.bolt_observed[1][2] < -.45 else "lying")
+                    if self.bolt_observed is not None else "(not found)"), requests))
             if size is not None:
                 configured = nut_configured
             elif (len(requests) == 1 and requests[0] in (("bolt", None, None), ("washer", None, None))
@@ -402,12 +416,17 @@ class ModularPolicy(Policy):
             found = find_pocket(observation["images"]["wrist"], observation["proprio"], self.nut_plan[2],
                                 POCKET_FLATS[size], self.nut_plan[3])
             if found is not None:
+                self._note("pocket moved %.0f,%.0f mm" % tuple(1000 * (found[0] - self.nut_plan[2][:2])))
                 self.nut_plan[2] = np.r_[found[0], BLOCK_TOP]
+            else:
+                self._note("pocket not seen")
             self._view_nut()
         elif self.stage == "nut_align":
             flats, thickness, _ = NUTS[self.nut_plan[4]]
             found = refine_nut(observation["images"]["wrist"], observation["proprio"], self.nut_plan[0],
                                flats, thickness)
+            self._note("nut %s" % ("not seen" if found is None else found[2] + " moved %.0f,%.0f mm" % tuple(
+                1000 * (found[0][:2] - self.nut_plan[0][:2]))))
             if found is not None and found[2] == "lying":
                 self.nut_plan[0], self.nut_plan[1] = found[0], found[1]
             elif found is not None and self.topples < 2:
@@ -448,6 +467,8 @@ class ModularPolicy(Policy):
             size = self.bolt_target[3]
             found = refine_bolt(observation["images"]["wrist"], observation["proprio"], self.bolt_target[0],
                                 BOLTS[size][3])
+            self._note("bolt m%d %s" % (size, "not seen" if found is None else "span %.0f moved %.0f,%.0f mm" % (
+                found[2], *(1000 * (found[0][:2] - self.bolt_target[0][:2])))))
             if found is not None and abs(found[2] - BOLT_SPAN[size] - 3.) < 10.:
                 self.bolt_target[0], self.bolt_target[1] = found[0], found[1]
             if self._plan_bolt() and self._plan_insertion():
@@ -518,7 +539,16 @@ class ModularPolicy(Policy):
             self.pending = []
             self.stage = "hold"
         if not self.pending:
+            before = self.stage
+            if step == 0:
+                print(f"[cg] ep{self.episodes} task={observation.get('task_id')} | {observation.get('instruction', '')[:110]}",
+                      flush=True)
             self._advance(observation)
+            if self.stage != before or self.notes:
+                width = observation.get("proprio", {}).get("gripper", -1.)
+                print(f"[cg] ep{self.episodes} s{step} {before}>{self.stage} k={self.kind} g={width:.2f} "
+                      + "; ".join(self.notes), flush=True)
+                self.notes = []
         if self.pending:
             actions, self.pending = self.pending[:self.limit], self.pending[self.limit:]
         else:
