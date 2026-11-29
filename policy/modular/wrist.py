@@ -138,16 +138,19 @@ def refine_nut(image, proprio, guess, flats, thickness, reach=34):
     contours, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     contour = max(contours, key=cv2.contourArea)
     hull = cv2.convexHull(contour)
-    (_, _), (width, height), _ = cv2.minAreaRect(hull)
-    aspect = max(width, height) / max(1., min(width, height))
     filled = np.zeros_like(blob)
     cv2.drawContours(filled, [hull], -1, 1, cv2.FILLED)
-    if aspect > 1.45:
+    # A lying nut shows the table through its bore; a nut standing on a flat is a solid block from above.
+    hole = int(np.count_nonzero(filled & (1 - blob) & cv2.erode(filled, np.ones((7, 7), np.uint8))))
+    if hole < .10 * hexagon_area:
         m = cv2.moments(filled, binaryImage=True)
         centre = np.array([m["m10"] / m["m00"], m["m01"] / m["m00"]])
-        (vx, vy, _, _) = cv2.fitLine(hull, cv2.DIST_L2, 0, .01, .01).ravel()
+        ys, xs = np.nonzero(filled)
+        points = np.column_stack((xs, ys)).astype(np.float64)
+        _, vectors = np.linalg.eigh(np.cov((points - points.mean(axis=0)).T))
+        thin = vectors[:, 0]  # the nut's own axis: the short side of its footprint
         xyz = np.r_[np.array(guess[:2]) + (centre - half) * .001, TABLE_Z + flats / 2]
-        return xyz, float(np.arctan2(vy, vx)), "on_edge"
+        return xyz, float(np.arctan2(thin[1], thin[0])), "on_edge"
     # Fit a hexagon of the known size: centre on a 1 mm grid, yaw over 60 degrees.
     best_fit = None
     size = 2 * (int(600 * flats) + 4) + 1

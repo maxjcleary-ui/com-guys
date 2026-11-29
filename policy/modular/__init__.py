@@ -23,6 +23,7 @@ CAMERA_TILT = np.deg2rad(-22.5)
 LEVEL_CAMERA = np.array([[np.cos(CAMERA_TILT), 0., np.sin(CAMERA_TILT)], [0., 1., 0.],
                          [-np.sin(CAMERA_TILT), 0., np.cos(CAMERA_TILT)]])
 POCKET_FLATS = {24: .041, 30: .051, 36: .060}
+PUSH_HEIGHT = .165  # palm height while sweeping a standing nut over: closed fingertips 27 mm above the table
 INSERT_YAWS = np.deg2rad([90., 0., -90., 45., 135., -45., 180., -135.])
 FASTENERS = re.compile(r"\b(bolt|washer|nut)s?\b")
 TRAY_DESTINATION = re.compile(r"\b(?:in|into|to)\s+(?:the\s+)?tray\b")
@@ -79,6 +80,7 @@ class ModularPolicy(Policy):
         self.bolt_target = None
         self.bore_refined = None
         self.insert_options = []
+        self.topples = 0
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -203,6 +205,35 @@ class ModularPolicy(Policy):
         if moves is None:
             return self._view_nut()
         self._queue(moves, 8, "pocket_align", limit=12)
+
+    def _topple_nut(self, center, axis_yaw):
+        """Knock a nut that stands on one of its flats onto a face: sweep the closed fingers through it
+        along its own axis, starting on the side that pushes it away from the fixture."""
+        thickness = NUTS[self.nut_plan[4]][1]
+        direction = np.array([np.cos(axis_yaw), np.sin(axis_yaw), 0.])
+        if direction[:2] @ (center[:2] - self.nut_plan[2][:2]) < 0:
+            direction = -direction
+        _, home_rotation = self.motion.palm(HOME_Q)
+        self.gripper = 0.
+        for push in (direction, -direction):
+            orientation = overhead(np.cross(UP, push), home_rotation[:, 0])
+            start = np.r_[center[:2] - .070 * push[:2], TABLE_Z + PUSH_HEIGHT]
+            end = np.r_[center[:2] + .030 * push[:2], TABLE_Z + PUSH_HEIGHT]
+            q = self.commanded.copy()
+            moves = []
+            for point, near in ((start + .11 * UP, False), (start, True), (end, True), (end + .11 * UP, True)):
+                segment = self._moves(point, orientation, near=near, start_q=q)
+                if segment is None:
+                    moves = None
+                    break
+                q = q + np.sum([action["values"] for action in segment], axis=0)
+                moves.extend(segment)
+            if moves is not None:
+                self.nut_plan[0] = np.r_[center[:2] + .035 * push[:2], TABLE_Z + thickness / 2]
+                self._queue(moves, 4, "nut_toppled", limit=6)
+                return True
+        self.gripper = 1.
+        return False
 
     def _view_bolt(self):
         center, axis, _, _ = self.bolt_target
@@ -369,10 +400,17 @@ class ModularPolicy(Policy):
                                flats, thickness)
             if found is not None and found[2] == "lying":
                 self.nut_plan[0], self.nut_plan[1] = found[0], found[1]
+            elif found is not None and self.topples < 2:
+                self.topples += 1
+                if self._topple_nut(found[0], found[1]):
+                    return
             if not self._plan_nut():
                 self.stage = self._next_skill()
             else:
                 self._waypoint("approach", "top_grasp", near=False, settle=6)
+        elif self.stage == "nut_toppled":
+            self.gripper = 1.
+            self._view_nut()
         elif self.stage == "tray_start":
             target = tray_target(observation["images"], observation["goal"], self.tray_pending)
             if target is None:
