@@ -221,7 +221,7 @@ def find_pocket(image, proprio, guess, across_flats, normal_yaw, reach=32):
 BOLT_SPAN = {16: 60., 24: 85., 30: 118.7}
 
 
-def refine_bolt(image, proprio, guess, flats, reach=45):
+def refine_bolt(image, proprio, guess, flats, reach=45, despeckle=False):
     """A bolt lying near guess: (midpoint xyz, unit axis pointing at the head, overall length in mm), or None.
     Works on the bright silhouette in a top-down patch at the height of the bolt's axis."""
     plane = TABLE_Z + .5 * flats
@@ -232,6 +232,10 @@ def refine_bolt(image, proprio, guess, flats, reach=45):
     mask, _ = bright_mask(patch)
     mask &= valid.astype(np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    if despeckle:
+        # Bright wood-grain streaks (1-3 px) pass the threshold and, closed onto the bolt, stretch its span; an
+        # opening removes them and keeps the 16 mm+ shank.
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     count, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
     best = None
     for index in range(1, count):

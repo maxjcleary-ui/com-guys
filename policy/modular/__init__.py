@@ -590,6 +590,10 @@ class ModularPolicy(Policy):
             else:
                 found = refine_bolt(observation["images"]["wrist"], observation["proprio"], self.bolt_target[0],
                                     BOLTS[size][3])
+                if found is None or abs(found[2] - BOLT_SPAN[size] - 3.) >= 10.:
+                    # Rejected (often a silhouette stretched by bright table grain): retry once with it cleaned.
+                    found = refine_bolt(observation["images"]["wrist"], observation["proprio"], self.bolt_target[0],
+                                        BOLTS[size][3], despeckle=True)
                 if found is not None and abs(found[2] - BOLT_SPAN[size] - 3.) < 10.:
                     self.bolt_target[0], self.bolt_target[1] = found[0], found[1]
             if self._plan_bolt() and self._plan_insertion():
