@@ -46,3 +46,11 @@ Next: read #227's score (~03:00); compare session reports at 03:33; next slot ~0
 - caffeinate -i running until 12:45 so idle sleep cannot stall the loop again.
 
 Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops; else 2fc9024.
+
+## 07:30 VLA track paused
+
+- exp/vla: LeRobot v3 dataset ds_v1 (train 14 episodes / 1611 frames, val 2 / 221; train seeds 1000+ only),
+  SmolVLA loads offline with the judged lerobot 0.7.0 / transformers 5.22.2 when a vlm/ folder ships in the model
+  repo; 7 s per 16-step chunk on CPU (too slow for the /act budget), training needs a GPU; Modal not signed in.
+- Will not beat the scripted policy by 12:30, so paused to free CPU for the scripted candidates. Pipeline and data kept
+  for after the event (`modal token new`, then tools/vla/modal_train.py).
