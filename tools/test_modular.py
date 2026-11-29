@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "rc_sdk"))
 from policy.modular import ModularPolicy, clears_fixture_at_bolt_grasp, overhead
 from policy.modular.bolt_skill import bore_request
 from policy.modular.fixture_skill import goal_nut_size, nut_request
-from policy.modular.grounding import tray_requests
+from policy.modular.grounding import STACK, excluded_kinds, fixture_requests, tray_requests
 from policy.modular.motion import FLANGE_SPEED, HOME_Q, Motion
 from policy.modular.vision import Part, Scene
 
@@ -32,6 +32,21 @@ class ModularTests(unittest.TestCase):
         self.assertEqual(tray_requests("put the screw closest to the tray inside the bin"),
                          [("bolt", None, "closest to the tray")])
         self.assertEqual(tray_requests("leave the washer in the tray"), [])
+
+    def test_grounding_generalises_destinations_exclusions_and_ellipsis(self):
+        # Phrasings from the tune split only (heldout/hidden_gen/tune_*.json).
+        self.assertEqual(tray_requests("move the bolt to the tray, then the nut."),
+                         [("bolt", None, None), ("nut", None, None)])
+        self.assertEqual(tray_requests("put the washer in the tray and leave the bolt where it is."),
+                         [("washer", None, None)])
+        self.assertEqual(excluded_kinds("put the washer in the tray and leave the bolt where it is."), {"bolt"})
+        self.assertEqual(excluded_kinds("leave the washer in the tray"), set())
+        self.assertEqual(fixture_requests("align the nut with its matching pocket in the fixture."), (0, None))
+        self.assertEqual(fixture_requests("put the bolt into the bore that fits it."), (None, -2))
+        self.assertEqual(fixture_requests("put the nut near the hex pocket"), (None, None))
+        self.assertEqual(tray_requests("put the smaller part in the tray."), [(None, None, "smaller")])
+        self.assertTrue(STACK.search("slide the washer over the upright bolt."))
+        self.assertFalse(STACK.search("pick up the bolt and put it in the tray."))
 
     def test_bore_requests_select_metric_or_relative_bolt(self):
         self.assertEqual(bore_request("insert the m16x50 bolt into its matching bore"), 16)

@@ -1,0 +1,35 @@
+{
+ "task_id": "hg_tune_bolt_to_bore",
+ "kind": "tabletop",
+ "visibility": "public",
+ "description": "HG tune. One M30 bolt into its matching hole, no size named.",
+ "instructions": [
+  "Insert the bolt into its matching hole.",
+  "Put the bolt into the bore that fits it.",
+  "Stand the bolt in the hole of the right size."
+ ],
+ "parts": [
+  {
+   "id": "bolt",
+   "part": "bolt_m30x100",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.24
+    ],
+    "jitter": [
+     0.04,
+     0.03
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "bolt",
+   "seat": "bore_m30"
+  }
+ ]
+}

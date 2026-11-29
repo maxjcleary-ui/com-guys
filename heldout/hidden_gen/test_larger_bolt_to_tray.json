@@ -1,0 +1,60 @@
+{
+ "task_id": "hg_test_larger_bolt_to_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "description": "HG test. The larger of two bolts to the tray; the smaller stays out.",
+ "instructions": [
+  "Put the larger bolt in the tray.",
+  "Move the bigger bolt to the tray and leave the small one.",
+  "Place the longer bolt in the tray."
+ ],
+ "parts": [
+  {
+   "id": "big",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.15
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  },
+  {
+   "id": "small",
+   "part": "bolt_m16x50",
+   "spawn": {
+    "xy": [
+     0.7,
+     -0.34
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "big",
+   "seat": "tray"
+  }
+ ],
+ "decoys": [
+  {
+   "part": "small",
+   "not_in": [
+    "tray"
+   ]
+  }
+ ],
+ "spawn_swap": true
+}

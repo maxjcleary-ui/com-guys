@@ -1,0 +1,35 @@
+{
+ "task_id": "hg_test_fastener_to_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "description": "HG test. A generic noun: one M36 nut, called 'the fastener' or 'the part', to the tray.",
+ "instructions": [
+  "Put the fastener in the tray.",
+  "Pick up the part and place it in the tray.",
+  "Move the piece of hardware into the tray."
+ ],
+ "parts": [
+  {
+   "id": "nut",
+   "part": "nut_m36",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.24
+    ],
+    "jitter": [
+     0.05,
+     0.04
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "nut",
+   "seat": "tray"
+  }
+ ]
+}
