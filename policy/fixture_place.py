@@ -19,11 +19,26 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from policy.wrist_kinematics import TABLE_Z, fk_tool0, interpolate_joint_trajectory
-from policy.wrist_grasp_executor import solve_tool0_ik, _build_topdown_rotation
+from policy.wrist_kinematics import (
+    JOINT_LOWER,
+    JOINT_UPPER,
+    TABLE_Z,
+    fk_tool0,
+    interpolate_joint_trajectory,
+)
+from policy.wrist_grasp_executor import (
+    _build_topdown_rotation,
+    _check_arm_clearance,
+    solve_tool0_ik,
+)
 
 PAD_TIP_CLOSED_M = 0.2688
 BLOCK_TOP_LOCAL_Z = 0.115  # raised fixture block top above table (public spec)
+
+# MT3-style interaction template.  The interaction is authored once in the
+# fixture frame, then transformed by the estimated fixture pose.  Values are
+# bolt-tip heights above the raised block top.
+BOLT_BORE_DESCENT_Z_OFFSETS_M = (0.100, 0.060, 0.030, 0.010, -0.010)
 
 
 def is_fixture_stage_enabled(flag: bool | None = None) -> bool:
@@ -106,6 +121,102 @@ class HeldPart:
             return None
         p, r = fk_tool0(q)
         return p + r @ self.keypoints_tool0[name]
+
+
+@dataclass(frozen=True)
+class HeldKeypointPlan:
+    safe: bool
+    reason: str
+    q_waypoints: tuple[np.ndarray, ...] = ()
+    targets_base: tuple[np.ndarray, ...] = ()
+    max_ik_pos_err_m: float = 0.0
+    max_ik_rot_err_rad: float = 0.0
+
+
+def fixture_local_xyz_to_base(
+    fixture_xy: np.ndarray,
+    fixture_yaw: float,
+    local_xyz: np.ndarray,
+) -> np.ndarray:
+    """Fixture-local xyz (z above table) to UR base_link coordinates."""
+    c, s = math.cos(float(fixture_yaw)), math.sin(float(fixture_yaw))
+    local = np.asarray(local_xyz, dtype=float)
+    xy = np.asarray(fixture_xy, dtype=float) + np.array(
+        [c * local[0] - s * local[1], s * local[0] + c * local[1]]
+    )
+    return np.array([xy[0], xy[1], TABLE_Z + local[2]], dtype=float)
+
+
+def plan_held_keypoint_path(
+    q_start: np.ndarray,
+    held: HeldPart,
+    keypoint: str,
+    targets_base: list[np.ndarray] | tuple[np.ndarray, ...],
+    rot_tool0: np.ndarray,
+    cfg: PlaceConfig = PlaceConfig(),
+    *,
+    interaction: bool = False,
+) -> HeldKeypointPlan:
+    """Preflight a held-part path before moving.
+
+    The requested poses are for a part keypoint, never the flange.  For each
+    target, solve tool0 from the frozen grasp transform, then check IK error,
+    joint limits, arm clearance and every interpolated joint waypoint.
+    """
+    if keypoint not in held.keypoints_tool0:
+        return HeldKeypointPlan(False, f"missing_keypoint:{keypoint}")
+    q_prev = np.asarray(q_start, dtype=float).copy()
+    kp_tool = np.asarray(held.keypoints_tool0[keypoint], dtype=float)
+    qs: list[np.ndarray] = []
+    max_ep = max_er = 0.0
+    for i, target in enumerate(targets_base):
+        target = np.asarray(target, dtype=float)
+        tool_target = target - np.asarray(rot_tool0) @ kp_tool
+        q_goal, ep, er = solve_tool0_ik(tool_target, rot_tool0, q_prev)
+        max_ep, max_er = max(max_ep, ep), max(max_er, er)
+        if ep > cfg.max_ik_pos_err_m or er > cfg.max_ik_rot_err_rad:
+            return HeldKeypointPlan(
+                False, f"ik[{i}](pos={ep*1000:.1f}mm,rot={np.rad2deg(er):.1f}deg)",
+                max_ik_pos_err_m=max_ep, max_ik_rot_err_rad=max_er,
+            )
+        if np.any(q_goal < JOINT_LOWER) or np.any(q_goal > JOINT_UPPER):
+            return HeldKeypointPlan(False, f"joint_limit[{i}]")
+        for q in interpolate_joint_trajectory(q_prev, q_goal, max_step=0.03):
+            if not _check_arm_clearance(
+                q,
+                min_elbow_z=TABLE_Z + 0.08,
+                min_wrist_z=TABLE_Z + (0.12 if interaction else 0.16),
+            ):
+                return HeldKeypointPlan(False, f"clearance[{i}]")
+        qs.append(q_goal)
+        q_prev = q_goal
+    return HeldKeypointPlan(
+        True, "ok", tuple(qs), tuple(np.asarray(t) for t in targets_base),
+        max_ep, max_er,
+    )
+
+
+def execute_held_keypoint_plan(
+    mover: "_Mover",
+    plan: HeldKeypointPlan,
+    *,
+    gripper: float = 0.0,
+    interaction: bool = False,
+) -> tuple[bool, str]:
+    if not plan.safe:
+        return False, f"abstain_{plan.reason}"
+    for q in plan.q_waypoints:
+        ok, reason = mover.move_to(
+            q,
+            gripper,
+            mover.cfg.descent_max_step_rad if interaction else mover.cfg.transit_max_step_rad,
+            settle=2,
+            force_guard_n=mover.cfg.descent_force_guard_n if interaction else None,
+            lag_guard_rad=mover.cfg.descent_lag_guard_rad if interaction else None,
+        )
+        if not ok:
+            return False, reason
+    return True, "ok"
 
 
 # ---------------------------------------------------------------------------
