@@ -202,3 +202,7 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
   2a7ee61). Under camera-pose stress (+-2.5 cm/deg) fallback still moves at step 0 on 14/16 dev scenes vs 10/16 base.
 - Checks: test_modular OK, selftest ALL PASS, 0 clamps / safety notices.
 - Not taken: fixture-align 7b10138 (leaning refine: dev gain, test -0.4), hidden-gen-6 (retry rescued 0 tune episodes).
+- 10:00 add: tray-robust's identical build be5eab8 (= e4530e9 + 574f12d, fallback default), given harness, test
+  100-107: tray 8/8 98.67, fixture 8/8 76.75 (seed 100 now 77.2: fallback fires there), total 87.71, 0 stops.
+  My be0b170 seed 100 = 77.18, act total 2.1 s (tray-robust's 41.8 s outlier on 100 was machine load). Local public:
+  83.45 (2a7ee61) -> ~87.7 (be0b170).
