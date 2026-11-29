@@ -152,6 +152,15 @@ def main(argv=None):
     features["action"] = {"dtype": "float32", "shape": (7,),
                           "names": ["d0", "d1", "d2", "d3", "d4", "d5", "gripper"]}
 
+    # Same (task, seed) recorded twice (e.g. 075cfdd then modular-v2): keep one, preferring v2_ batches.
+    best: dict = {}
+    for eid, info in journals.items():
+        key = (info.get("task_id"), info.get("seed"))
+        rank = (info.get("outcome") == "success", info.get("batch", "").startswith("v2_"))
+        if key not in best or rank > best[key][0]:
+            best[key] = (rank, eid)
+    keep = {eid for _, eid in best.values()}
+    journals = {eid: info for eid, info in journals.items() if eid in keep}
     manifest = {"episodes": [], "counts": {}}
     plan: dict[str, list] = {"train": [], "val": []}
     for eid, info in sorted(journals.items(), key=lambda kv: (kv[1].get("task_id") or "", kv[1].get("seed") or 0)):
