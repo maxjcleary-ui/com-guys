@@ -120,6 +120,7 @@ class ModularPolicy(Policy):
         self.bolt_first = False
         self.nut_deferred = False
         self.stack_bolt = None
+        self.stack_extra = False
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -451,6 +452,14 @@ class ModularPolicy(Policy):
             discs = [b for b in loose if b["long"] / b["short"] < 1.12 and 52 <= b["long"] <= 72
                      and 2200 <= b["area"] <= 3700]
             if len(discs) != 1:
+                if not self.stack_extra:
+                    # Parts near the robot-side corner fall under the fingers in both survey views: look there.
+                    self.stack_extra = True
+                    moves = self._look_down(np.array([.58, -.50, TABLE_Z]), .42)
+                    if moves is not None:
+                        self.survey_need = need
+                        self._queue(moves, 6, "survey_b", limit=12)
+                        return
                 self._note("washer not seen in survey")
                 self.stage = "hold"
                 return
