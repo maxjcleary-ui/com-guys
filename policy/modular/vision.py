@@ -176,16 +176,20 @@ def cylinder(center, axis, radius, length):
     return np.concatenate([center + radius * radial + side * .5 * length * axis for side in (-1, 1)])
 
 
-def localize_part(cameras, current, goals, kind, bolt_geometry=(.030, .100, .0187, .046)):
+def localize_part(cameras, current, goals, kind, bolt_geometry=(.030, .100, .0187, .046), single_view=False,
+                  with_score=False):
+    """single_view: also accept a bolt seen changing in one side camera only (the other occluded or missed).
+    with_score: return (part, fit score) instead of the part."""
     templates = [changed_part(cam, a, b) for cam, a, b in zip(cameras, current, goals)]
-    if templates[1] is None:
+    primary = 1 if templates[1] is not None else 0 if single_view and templates[0] is not None else None
+    if primary is None:
         return None
-    active = [t for t in templates if t is not None and t.area > templates[1].area * .19]
-    x, y, width, height = cv2.boundingRect(templates[1].mask)
-    pixel = templates[1].offset + [x + width / 2, y + height / 2]
+    active = [t for t in templates if t is not None and t.area > templates[primary].area * .19]
+    x, y, width, height = cv2.boundingRect(templates[primary].mask)
+    pixel = templates[primary].offset + [x + width / 2, y + height / 2]
     diameter, length, head_height, flats = bolt_geometry
     z = TABLE_Z + (.0025 if kind == "washer" else .020 * flats / .046)
-    origin = cameras[1].unproject(pixel, z)
+    origin = cameras[primary].unproject(pixel, z)
     scale = np.array([.02, .02, .7])
 
     def evaluate(p, details=False):
@@ -216,12 +220,13 @@ def localize_part(cameras, current, goals, kind, bolt_geometry=(.030, .100, .018
     scores, center, axis = evaluate(fit.x, details=True)
     threshold = .67 if kind == "washer" else .69
     if (scores[-1] < threshold
-            or (kind == "bolt" and len(scores) != 2)
+            or (kind == "bolt" and len(scores) != 2 and not single_view)
             or (kind == "bolt" and scores[0] < .49)):
         return None
     if not (.42 < center[0] < .88 and -.51 < center[1] < -.10):
         return None
-    return Part(kind, center, axis)
+    part = Part(kind, center, axis)
+    return (part, float(np.mean(scores))) if with_score else part
 
 
 def perceive(images, goals, kind):
