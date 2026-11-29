@@ -12,6 +12,7 @@ from .fixture_skill import NUTS, nut_request, nut_target
 from .grounding import LEAVE, SEAT, tray_requests
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
+from .upright import refine_standing
 from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit
 
 ZERO = np.zeros(6)
@@ -330,6 +331,12 @@ class ModularPolicy(Policy):
             else:
                 self.stage = self._next_skill()
         elif self.stage == "top_grasp":
+            if self.kind == "bolt" and self.scene is not None and self.scene.part.pose == "standing":
+                point, orientation = self.waypoints["top_grasp"]
+                refined = refine_standing(observation["images"]["wrist"], observation["proprio"], point)
+                if refined is not None and np.linalg.norm(refined[:2] - point[:2]) < .03:
+                    self.waypoints["top_grasp"] = (refined, orientation)
+                    self.waypoints["lift"] = (refined + .22 * UP, orientation)
             if self.kind == "washer" or (self.kind == "nut" and self.tray_nut_size is not None):
                 point, orientation = self.waypoints["top_grasp"]
                 image, proprio = observation["images"]["wrist"], observation["proprio"]
