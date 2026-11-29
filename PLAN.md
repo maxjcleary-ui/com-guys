@@ -53,7 +53,29 @@ vla 8094/8084.
 | test | engine seeds 100-107, both public tasks | the reported comparison only; never tune on it |
 | train | engine seeds 1000+ (scripted-policy rollouts, journals) | VLA / learned-model data only |
 | video benchmark | `/Users/christian/reality-check/videos/bolt_to_tray_s0.mp4` (seed 0, fail, 1200 frames), `bolt_to_tray_s2.mp4` (seed 2, success, 269 frames); 1920x360 = left/wrist/right 640x360 tiles, 20 fps | benchmark and visual reference only, never training |
-| held-out tasks | task files written by hidden-gen (instruction and layout variants) | generalisation check; split train/test by task file |
+| held-out tasks, tune | `heldout/hidden_gen/tune_*.json` (7 files, below) | grounding/routing fixes may be driven by these |
+| held-out tasks, test | `heldout/hidden_gen/test_*.json` (5 files, below) | reported generalisation number only; never tune on it |
+
+Held-out suite (`heldout/hidden_gen/`, engine `--task-packs`, visibility public so all 12 mount at once; organizers'
+task-pack format, engine unchanged). Seeds 0-3 for every task. Each file has a pool of 2-4 phrasings drawn per seed.
+
+| File | Phenomenon | Split |
+|---|---|---|
+| tune_nut_to_tray | M30 nut to tray, lying or on edge | tune |
+| tune_washer_tray_leave_bolt | washer to tray, "leave the bolt" exclusion, M24 decoy | tune |
+| tune_washer_on_standing_bolt | washer over a standing M30 bolt (`on` goal) | tune |
+| tune_bolt_and_nut_to_tray | two parts to tray, "then the nut" ellipsis | tune |
+| tune_nut_to_hex | M30 nut to its pocket, "align ... with its matching pocket" | tune |
+| tune_bolt_to_bore | M30 bolt to its bore, no size named | tune |
+| tune_smaller_part_to_tray | generic noun + relative size, M24 vs M36 nut, decoy | tune |
+| test_bolt_to_bore | M24 bolt to its bore, "align this fastener with its matching hole" | test |
+| test_larger_bolt_to_tray | larger/bigger/longer of two bolts to tray, decoy | test |
+| test_nut_hex_and_washer_tray | M24 nut to pocket + washer to tray | test |
+| test_fastener_to_tray | "fastener"/"part"/"piece of hardware" = M36 nut, to tray | test |
+| test_ring_to_bin_leave_nut | "ring"/"bin"/"container" wording, nut decoy | test |
+
+Split hygiene: the test phrasings were traced once through the text router (`tools/route_trace.py`) before any
+fix, while writing the suite. After that only tune files are traced, and no vocabulary is added from test phrasings.
 
 ## Approaches (parallel, one session each, branch `exp/<name>` off `overnight/v3`)
 

@@ -25,6 +25,7 @@ class Part:
     kind: str
     center: np.ndarray
     axis: np.ndarray
+    pose: str = "lying"
 
 
 @dataclass(frozen=True)
@@ -169,7 +170,8 @@ def changed_part(camera, current, goal):
 
 
 def cylinder(center, axis, radius, length):
-    transverse = unit(np.cross(axis, [0., 0., 1.]))
+    transverse = np.cross(axis, [0., 0., 1.])
+    transverse = unit(transverse) if np.linalg.norm(transverse) > 1e-6 else np.array([1., 0., 0.])
     radial = np.cos(ANGLES)[:, None] * transverse + np.sin(ANGLES)[:, None] * np.cross(axis, transverse)
     return np.concatenate([center + radius * radial + side * .5 * length * axis for side in (-1, 1)])
 
@@ -232,6 +234,9 @@ def perceive(images, goals, kind):
     if fixture is None:
         return None
     part = localize_part(cameras, current, goals, kind)
+    if kind == "bolt":
+        from .upright import upright_bolt
+        part = upright_bolt(cameras, current, goals, fixture, part)
     if part is None:
         return None
     rotation = yaw_matrix(fixture[2])

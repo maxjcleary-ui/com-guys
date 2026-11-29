@@ -9,9 +9,10 @@ from rc_sdk.policy import Policy
 
 from .bolt_skill import BOLTS, bolt_target, bore_request, refine_bore
 from .fixture_skill import NUTS, nut_request, nut_target
-from .grounding import LEAVE, SEAT, tray_requests
+from .grounding import LEAVE, SEAT, STACK, TRAY, excluded_kinds, fixture_requests, tray_requests
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
+from .upright import refine_standing, stand_grip, upright_bolt
 from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit
 from .wrist import BLOCK_TOP, BOLT_SPAN, find_pocket, refine_bolt, refine_nut
 
@@ -81,6 +82,8 @@ class ModularPolicy(Policy):
         self.bore_refined = None
         self.insert_options = []
         self.topples = 0
+        self.bolt_size = 30
+        self.exclude = frozenset()
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -124,9 +127,62 @@ class ModularPolicy(Policy):
             return False
         return self._plan_tray()
 
+    def _plan_upright_bolt(self):
+        """A standing or leaning bolt: grip the shank from straight above and carry it high over the block."""
+        part = self.scene.part
+        size = self.bolt_size
+        _, length, head_height, flats = BOLTS[size][:4]
+        _, home_rotation = self.motion.palm(self.commanded)
+        if part.pose == "standing":
+            grip = part.center.copy()
+            level = np.r_[home_rotation[:2, 0], 0.]
+            choices = [unit(level), np.cross(UP, unit(level))]
+            away = np.zeros(3)
+            drop_height = .128 + stand_grip(size)
+        else:
+            # Grip at mid-bolt, moved toward the tip so the pads keep 4 cm off the head (0 for the M30x100).
+            grip = part.center - max(0., .04 - .5 * (length - head_height)) * part.axis
+            level = np.r_[part.axis[:2], 0.]
+            # Fingers close across the lean plane, parallel to the block face; lift away from the face.
+            choices = [unit(level)]
+            away = .025 * unit(level)
+            drop_height = .200
+        for along in choices:
+            orientation = overhead(along, home_rotation[:, 0])
+            grasp = grip + .125 * UP
+            if clears_fixture_at_bolt_grasp(self.scene, grasp, orientation):
+                break
+        else:
+            return False
+        place_orientation = overhead(self.scene.tray_axis, orientation[:, 0])
+        lift = grasp + .22 * UP + away
+        tray_high = self.scene.tray + .37 * UP
+        drop = self.scene.tray + drop_height * UP
+        if part.pose == "leaning":
+            # Release with the head's lowest corner just off the floor; it then tips over along the tray, its
+            # tip ending about 3 cm beyond the release point, so release 3 cm back toward the head.
+            axis = place_orientation @ (orientation.T @ part.axis)
+            lowest = (.5 * (length + head_height) * abs(axis[2])
+                      + flats / np.sqrt(3.) * np.sqrt(max(0., 1. - axis[2] ** 2)))
+            head = np.r_[axis[:2], 0.]
+            back = .03 * unit(head) if np.linalg.norm(head) > .1 else np.zeros(3)
+            drop = self.scene.tray + back + (.125 + lowest + .004) * UP
+            tray_high = tray_high + back
+        self.waypoints = {
+            "approach": (grasp + .17 * UP, orientation),
+            "top_grasp": (grasp, orientation),
+            "lift": (lift, orientation),
+            "transport": (tray_high, place_orientation),
+            "place_tray": (drop, place_orientation),
+            "retreat": (tray_high, place_orientation),
+        }
+        return True
+
     def _plan_tray(self):
         part = self.scene.part
         self.kind = part.kind
+        if part.kind == "bolt" and part.pose != "lying":
+            return self._plan_upright_bolt()
         _, home_rotation = self.motion.palm(self.commanded)
         place_axis = self.scene.tray_axis if part.kind == "bolt" else np.cross(UP, self.scene.tray_axis)
         pick_axis = part.axis if part.kind in ("bolt", "nut") else place_axis
@@ -374,23 +430,49 @@ class ModularPolicy(Policy):
             instruction = observation["instruction"].casefold()
             size = nut_request(instruction)
             request = bore_request(instruction)
+            pocket, bore = fixture_requests(instruction)
+            size = pocket if size is None else size
+            request = bore if request is None else request
+            self.exclude = frozenset(excluded_kinds(instruction))
+            if size is not None and "nut" in self.exclude:
+                size = None
+            if request is not None and "bolt" in self.exclude:
+                request = None
             requests = tray_requests(instruction)
             nut_configured = size is not None and self._configure_nut(observation, size)
             if request is not None:
                 self.bolt_observed = bolt_target(observation.get("images", {}), observation.get("goal", {}), request,
                                                  exclude=self.nut_plan[0] if nut_configured else None)
+            single = False
             if size is not None:
                 configured = nut_configured
             elif (len(requests) == 1 and requests[0] in (("bolt", None, None), ("washer", None, None))
                   and not LEAVE.search(instruction)):
                 configured = self._configure(observation)
+                single = True
             else:
                 configured = False
             if not configured or size is not None:
-                self.tray_pending = requests
-            if not configured and request is None and size is None and not self.tray_pending:
-                if not SEAT.search(instruction) and not LEAVE.search(instruction):
-                    self.tray_pending = [(None, None, None)]
+                # A lone bolt the single-part path rejected (standing, leaning, or its grasp would touch the
+                # fixture) is not retried by the tray skill's lying-bolt model.
+                rejected = not configured and single and requests[0][0] == "bolt"
+                self.tray_pending = [] if rejected else requests
+            else:
+                rejected = False
+            if not configured and not rejected and request is None and size is None and not self.tray_pending:
+                if STACK.search(instruction) and not TRAY.search(instruction):
+                    pass  # a washer over a standing bolt: no skill yet, so do not disturb the scene
+                else:
+                    # No destination grounded from the text: read it from the goal views (a nut in a pocket,
+                    # a bolt in a bore), else take the one changed part to the tray.
+                    configured = self._configure_nut(observation, 0) if "nut" not in self.exclude else False
+                    if configured:
+                        size = 0  # seat it through the wrist-camera pocket alignment like a named nut
+                    if not configured and "bolt" not in self.exclude:
+                        self.bolt_observed = bolt_target(observation.get("images", {}),
+                                                         observation.get("goal", {}), -3)
+                    if not configured and self.bolt_observed is None:
+                        self.tray_pending = [(None, None, None)]
             if not configured:
                 self.stage = self._next_skill()
             elif size is not None and self.nut_plan is not None:
@@ -422,7 +504,7 @@ class ModularPolicy(Policy):
             self.gripper = 1.
             self._view_nut()
         elif self.stage == "tray_start":
-            target = tray_target(observation["images"], observation["goal"], self.tray_pending)
+            target = tray_target(observation["images"], observation["goal"], self.tray_pending, self.exclude)
             if target is None:
                 self.tray_pending = None
                 self.stage = "hold"
@@ -430,6 +512,7 @@ class ModularPolicy(Policy):
                 self.scene, size, completed_request = target
                 self.tray_pending = [request for request in self.tray_pending if request != completed_request]
                 self.tray_nut_size = size if self.scene.part.kind == "nut" else None
+                self.bolt_size = size if self.scene.part.kind == "bolt" else 30
                 if self._plan_tray():
                     self._waypoint("approach", "top_grasp", near=False, settle=6)
                 else:
@@ -455,6 +538,13 @@ class ModularPolicy(Policy):
             else:
                 self.stage = self._next_skill()
         elif self.stage == "top_grasp":
+            if self.kind == "bolt" and self.scene is not None and self.scene.part.pose == "standing":
+                point, orientation = self.waypoints["top_grasp"]
+                refined = refine_standing(observation["images"]["wrist"], observation["proprio"], point,
+                                          self.bolt_size)
+                if refined is not None and np.linalg.norm(refined[:2] - point[:2]) < .03:
+                    self.waypoints["top_grasp"] = (refined, orientation)
+                    self.waypoints["lift"] = (refined + .22 * UP, orientation)
             if self.kind == "washer" or (self.kind == "nut" and self.tray_nut_size is not None):
                 point, orientation = self.waypoints["top_grasp"]
                 image, proprio = observation["images"]["wrist"], observation["proprio"]

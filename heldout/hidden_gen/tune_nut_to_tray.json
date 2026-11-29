@@ -1,0 +1,40 @@
+{
+ "task_id": "hg_tune_nut_to_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "description": "HG tune. One M30 nut, lying or on edge, to the tray.",
+ "instructions": [
+  "Pick up the nut and put it in the tray.",
+  "Move the nut to the tray.",
+  "Drop the nut into the tray.",
+  "Put the hex nut in the tray."
+ ],
+ "parts": [
+  {
+   "id": "nut",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.22
+    ],
+    "jitter": [
+     0.05,
+     0.05
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 180,
+    "pose": {
+     "lying": 2,
+     "on_edge": 1
+    }
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "nut",
+   "seat": "tray"
+  }
+ ]
+}

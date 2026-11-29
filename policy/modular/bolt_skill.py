@@ -164,6 +164,8 @@ def bolt_target(images, goal, request, exclude=None):
         metric = fits[0][1]
     else:
         metric = metric_goal
+        if metric is None and request == -2 and len({f[1] for f in fits}) == 1:
+            metric = fits[0][1]  # one bolt in view and no goal vote: its own bore
     matches = [f for f in fits if f[1] == metric]
     if len(matches) != 1:
         return None

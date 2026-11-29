@@ -1,0 +1,35 @@
+{
+ "task_id": "hg_test_bolt_to_bore",
+ "kind": "tabletop",
+ "visibility": "public",
+ "description": "HG test. One M24 bolt into its matching hole.",
+ "instructions": [
+  "Insert the bolt into the hole that matches its size.",
+  "Align this fastener with its matching hole in the fixture.",
+  "Put the bolt in its hole."
+ ],
+ "parts": [
+  {
+   "id": "bolt",
+   "part": "bolt_m24x70",
+   "spawn": {
+    "xy": [
+     0.72,
+     -0.24
+    ],
+    "jitter": [
+     0.04,
+     0.03
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "bolt",
+   "seat": "bore_m24"
+  }
+ ]
+}

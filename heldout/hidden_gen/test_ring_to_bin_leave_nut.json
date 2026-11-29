@@ -1,0 +1,60 @@
+{
+ "task_id": "hg_test_ring_to_bin_leave_nut",
+ "kind": "tabletop",
+ "visibility": "public",
+ "description": "HG test. Varied wording: washer as 'ring', tray as 'bin'; an M30 nut stays out.",
+ "instructions": [
+  "Drop the ring into the bin; leave the nut alone.",
+  "Place the flat washer in the container and don't touch the nut.",
+  "Deposit the ring inside the tray, keeping the nut where it is."
+ ],
+ "parts": [
+  {
+   "id": "washer",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.82,
+     -0.18
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  },
+  {
+   "id": "nut",
+   "part": "nut_m30",
+   "spawn": {
+    "xy": [
+     0.66,
+     -0.36
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "washer",
+   "seat": "tray"
+  }
+ ],
+ "decoys": [
+  {
+   "part": "nut",
+   "not_in": [
+    "tray"
+   ]
+  }
+ ],
+ "spawn_swap": true
+}

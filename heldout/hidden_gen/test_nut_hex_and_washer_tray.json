@@ -1,0 +1,54 @@
+{
+ "task_id": "hg_test_nut_hex_and_washer_tray",
+ "kind": "tabletop",
+ "visibility": "public",
+ "description": "HG test. M24 nut into its pocket and the washer into the tray.",
+ "instructions": [
+  "Seat the nut in its matching hex pocket and place the washer in the tray.",
+  "Put the washer in the tray, then the nut in the hex pocket that fits it."
+ ],
+ "parts": [
+  {
+   "id": "nut",
+   "part": "nut_m24",
+   "spawn": {
+    "xy": [
+     0.82,
+     -0.24
+    ],
+    "jitter": [
+     0.02,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 40
+   }
+  },
+  {
+   "id": "washer",
+   "part": "washer_m33",
+   "spawn": {
+    "xy": [
+     0.65,
+     -0.34
+    ],
+    "jitter": [
+     0.03,
+     0.02
+    ],
+    "yaw_deg": 0,
+    "yaw_jitter_deg": 30
+   }
+  }
+ ],
+ "goals": [
+  {
+   "part": "nut",
+   "seat": "hex_m24"
+  },
+  {
+   "part": "washer",
+   "seat": "tray"
+  }
+ ]
+}
