@@ -76,9 +76,11 @@ def tray_target(images, goal, requests, exclude=frozenset()):
             # The changed region is the part that moves (a decoy looks the same in the goal views), so every
             # bolt-size fit lands on that one part: keep the size that explains it best. Retry with one side
             # camera when the other misses the change (occluded, or the second bolt in its way).
-            sizes = [requested_size] if requested_size in BOLTS else list(BOLTS)
+            # Only when the text names a bolt: for a generic noun a loose fit would also land on a nut or washer.
+            named = requested_kind == "bolt"
+            sizes = [requested_size] if requested_size in BOLTS else list(BOLTS) if named else [30]
             fits = []
-            for single_view in (False, True):
+            for single_view in ((False, True) if named else (False,)):
                 for size in sizes:
                     fit = localize_part(cameras, current, goals, "bolt", BOLTS[size][:4],
                                         single_view=single_view, with_score=True)
