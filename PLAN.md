@@ -20,7 +20,10 @@ steps). Do not submit anything that has not passed the local check below.
 ## Baseline (075cfdd = submit/modular-v1.2, judged 12.77)
 
 Local, new pack, bolt_to_tray seeds 0-7: 6/8 (fails: seed 0 bolt leaning on fixture, seed 6 bolt standing).
-bolt_and_nut_to_fixture: judged 0.92; local numbers to be filled by the fixture session.
+Given harness (`rc_runner.practice --judged`), dev seeds: bolt_to_tray 6/8, points 0, 100.2, 101.6, 97.6, 101.9,
+98.5, 0, 98.0 (mean 74.7); bolt_and_nut_to_fixture seeds 0-2: no success, 9.5 / 2.0 / 9.5 partial points
+(runner was killed after seed 2). Test seeds 100-107: running, results in /private/tmp/claude-501/dbg/base_test.json.
+bolt_and_nut_to_fixture judged: 0.92.
 Hidden tasks (75% of total, weight 1.5 each): ~0.
 
 ## Evaluation protocol (every approach reports this, against the baseline)
