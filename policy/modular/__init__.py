@@ -388,16 +388,23 @@ class ModularPolicy(Policy):
             if request is not None:
                 self.bolt_observed = bolt_target(observation.get("images", {}), observation.get("goal", {}), request,
                                                  exclude=self.nut_plan[0] if nut_configured else None)
+            single = False
             if size is not None:
                 configured = nut_configured
             elif (len(requests) == 1 and requests[0] in (("bolt", None, None), ("washer", None, None))
                   and not LEAVE.search(instruction)):
                 configured = self._configure(observation)
+                single = True
             else:
                 configured = False
             if not configured or size is not None:
-                self.tray_pending = requests
-            if not configured and request is None and size is None and not self.tray_pending:
+                # A lone bolt the single-part path rejected (standing, leaning, or its grasp would touch the
+                # fixture) is not retried by the tray skill's lying-bolt model.
+                rejected = not configured and single and requests[0][0] == "bolt"
+                self.tray_pending = [] if rejected else requests
+            else:
+                rejected = False
+            if not configured and not rejected and request is None and size is None and not self.tray_pending:
                 if STACK.search(instruction) and not TRAY.search(instruction):
                     pass  # a washer over a standing bolt: no skill yet, so do not disturb the scene
                 else:
