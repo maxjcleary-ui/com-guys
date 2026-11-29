@@ -80,3 +80,16 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
   reality-check-practice/). My 8090 numbers (075cfdd test split, 2fc9024 recheck, 53f0a64 test split) came from that
   engine and are discarded. My engine now runs on 8097. Seed 102 on 53f0a64 there: success, 96.2 (matches tray-robust).
   Clean 53f0a64 test-split rerun in progress: /private/tmp/claude-501/dbg/m0814_clean.err.
+
+## 07:55 submission status (user asked)
+
+- Submissions by this orchestrator so far: none. Every run since 02:00 came from the parallel session:
+  #227 02:43 (44fada0) 13.16; #279 07:14 (d9bf6d1 = 44fada0 + stage log) 13.16.
+- Why none from here: 02:48 and 07:17 slots already taken by that session; 03:46-06:46 ticks never ran (Mac slept).
+  The ~07:15 attempt found #279 submitted 3 min earlier, so it was correctly not submitted.
+- Next slot opens ~08:14. Candidates:
+  - fallback `submit/overnight-0814` = 53f0a64 (test: tray 86.6, fixture 41.1, 0 stops; held-out test 4/10, tune 6/14).
+  - preferred `merge/0914` aa0da31 = 53f0a64 + fixture-align 164bd28 (bolt-to-bore grasp/bore fit) + hidden-gen-2 32c9f39
+    (nut fixes). Selftest ALL PASS (judgedenv). Test-split run on my own engine 8097: /private/tmp/claude-501/dbg/m0914_test.err.
+- Found: my port-8090 runs since 02:20 hit a different engine (started from reality-check-practice, already on 8090);
+  my own restart could not bind. Numbers from 8090 are from that engine. From now on engine 8097 (mine).
