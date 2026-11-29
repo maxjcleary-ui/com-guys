@@ -8,7 +8,7 @@ import numpy as np
 from rc_sdk.policy import Policy
 
 from .bolt_skill import BOLTS, bolt_target, bore_request, refine_bore
-from .fixture_skill import NUTS, POCKET_CHAMFER, POCKET_FLATS, fit_hex, nut_request, nut_target
+from .fixture_skill import NUTS, POCKET_FLATS, fit_hex, nut_request, nut_target
 from .grounding import LEAVE, SEAT, tray_requests
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
@@ -179,13 +179,13 @@ class ModularPolicy(Policy):
             "retreat": (transport, place_orientation),
         })
 
-    def _plan_tip_over(self):
-        """A nut standing on a side flat closed the jaws on its faces: its axis is the jaw direction.
+    def _plan_tip_over(self, on_faces):
+        """A nut standing on a side flat: its axis is the jaw direction (jaws on its faces) or across it.
         Plan a push at its top along that axis so it falls flat, then predict where it lands."""
         self.tipped = True
         center = self.nut_plan[0]
         _, orientation = self.waypoints["top_grasp"]
-        push = np.r_[orientation[:2, 1], 0.]
+        push = np.r_[orientation[:2, 1 if on_faces else 0], 0.]
         push /= np.linalg.norm(push)
         if push[0] > 0:  # push toward the robot: keeps every joint origin well inside the x <= 0.95 plane
             push = -push
@@ -202,15 +202,22 @@ class ModularPolicy(Policy):
     def _align_pocket(self, observation):
         """Wrist-camera refinement of the hex pocket's centre and flat yaw (detection only)."""
         pocket, pocket_yaw, size = self.nut_plan[2], self.nut_plan[3], self.nut_plan[4]
-        patch = wrist_patch(observation["images"]["wrist"], observation["proprio"], pocket, pocket[2])
-        if patch is None:
-            return
         half = 500 * POCKET_FLATS[size]
-        fit = fit_hex(patch, (half, half + 1000 * POCKET_CHAMFER), pocket_yaw, 12, 25)
-        if fit is not None:
-            self.nut_plan[2] = pocket + np.array([fit[0], fit[1], 0.])
-            self.nut_plan[3] = fit[2]
-            self._nut_waypoints()
+        # Coarse pass over +-40 mm (the side-camera fixture estimate can be 3 cm off), then a fine pass
+        # on a patch re-centred on the coarse result.
+        # Coarse: inner outline only, each side scored on its own (shadow edges cannot win), prior-weighted.
+        # Fine: the whole outline plus the chamfer rim, for precision.
+        for search, span, sigma, apothems in ((40, 8, 20., (half,)), (8, 4, None, (half, half + 4))):
+            patch = wrist_patch(observation["images"]["wrist"], observation["proprio"], pocket, pocket[2])
+            if patch is None:
+                return
+            fit = fit_hex(patch, apothems, pocket_yaw, span, search, sigma, robust=sigma is not None)
+            if fit is None:
+                return
+            pocket = pocket + np.array([fit[0], fit[1], 0.])
+            pocket_yaw = fit[2]
+        self.nut_plan[2], self.nut_plan[3] = pocket, pocket_yaw
+        self._nut_waypoints()
 
     def _refine_nut(self, observation):
         """Wrist-camera refinement of the lying nut's centre and flat yaw just before the grasp."""
@@ -382,8 +389,10 @@ class ModularPolicy(Policy):
             self._queue([], 20, "grasp_check", limit=4)
         elif self.stage == "grasp_check":
             if (self.kind == "nut" and self.nut_plan is not None and not self.tipped
-                    and self._grasped(observation) and observation["proprio"]["gripper"] < .30):
-                self._plan_tip_over()
+                    and self._grasped(observation) and not .30 <= observation["proprio"]["gripper"] <= .38):
+                # A lying nut refined to its flats closes at ~0.357. Narrower: the jaws are on the faces of a
+                # nut standing on a side flat; wider: across that standing nut's corners (axis across the jaws).
+                self._plan_tip_over(observation["proprio"]["gripper"] < .30)
                 self.gripper = 1.
                 self._waypoint("lift", "tip_above", near=True, settle=8)
             elif not self._grasped(observation):

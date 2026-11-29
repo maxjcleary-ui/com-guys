@@ -127,32 +127,44 @@ def fit_nuts(cameras, masks):
     return fits
 
 
-def hex_outline_kernel(apothem, yaw):
-    """Unit-sum outline of a hexagon (1 px = 1 mm) whose flat normals point at yaw + k * 60 deg."""
+def hex_side_kernels(apothem, yaw):
+    """Six unit-sum kernels, one per side of a hexagon (1 px = 1 mm) with flat normals at yaw + k * 60 deg."""
     radius = apothem * 2 / np.sqrt(3)
     half = int(np.ceil(radius)) + 3
-    angles = yaw + np.pi / 6 + np.arange(6) * np.pi / 3
-    corners = np.column_stack((np.cos(angles), np.sin(angles))) * radius + half
-    kernel = np.zeros((2 * half + 1, 2 * half + 1), np.float32)
-    cv2.polylines(kernel, [np.round(corners * 8).astype(np.int32)], True, 1., 2, cv2.LINE_8, 3)
-    return kernel / kernel.sum()
+    angles = yaw + np.pi / 6 + np.arange(7) * np.pi / 3
+    corners = np.round((np.column_stack((np.cos(angles), np.sin(angles))) * radius + half) * 8).astype(np.int32)
+    kernels = []
+    for k in range(6):
+        kernel = np.zeros((2 * half + 1, 2 * half + 1), np.float32)
+        cv2.line(kernel, tuple(corners[k]), tuple(corners[k + 1]), 1., 2, cv2.LINE_8, 3)
+        kernels.append(kernel / kernel.sum())
+    return kernels
 
 
-def fit_hex(patch, apothems, yaw_center, yaw_span, search):
+def fit_hex(patch, apothems, yaw_center, yaw_span, search, prior_sigma=None, robust=True):
     """Fit a hexagon outline to a 121 x 121 top-down wrist patch (1 mm/px, centre at index 60).
 
-    Return (dx, dy, yaw, score): the hexagon centre offset in metres from the patch centre and the yaw of a
-    flat normal, or None. Detection only: no planning or control here."""
+    Each side is scored on its own and a candidate is ranked by its third-weakest side, so a single long
+    straight edge (a shadow, the block's rim, a finger) cannot outscore a real hexagon with 4+ visible sides.
+    Return (dx, dy, yaw, score): the centre offset in metres from the patch centre and the yaw of a flat
+    normal, or None. Detection only: no planning or control here."""
     gray = cv2.GaussianBlur(cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY).astype(np.float32), (5, 5), 1.2)
     edges = np.hypot(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3))
     low, high = 60 - search, 61 + search
+    weight = 1.
+    if prior_sigma:  # the patch is centred on the prior estimate: favour nearby candidates
+        grid = np.arange(low, high) - 60.
+        weight = np.exp(-(grid[:, None] ** 2 + grid[None, :] ** 2) / (2 * prior_sigma ** 2)).astype(np.float32)
     best = None
     for yaw in yaw_center + np.deg2rad(np.arange(-yaw_span, yaw_span + .1, 1.)):
-        score = sum(cv2.filter2D(edges, -1, hex_outline_kernel(apothem, yaw), borderType=cv2.BORDER_CONSTANT)
-                    for apothem in apothems) / len(apothems)
-        _, peak, _, (x, y) = cv2.minMaxLoc(score[low:high, low:high])
+        sides = np.zeros((6, high - low, high - low), np.float32)
+        for apothem in apothems:
+            for k, kernel in enumerate(hex_side_kernels(apothem, yaw)):
+                sides[k] += cv2.filter2D(edges, -1, kernel, borderType=cv2.BORDER_CONSTANT)[low:high, low:high]
+        score = (np.sort(sides, axis=0)[2] if robust else sides.mean(axis=0)) / len(apothems) * weight
+        _, peak, _, (x, y) = cv2.minMaxLoc(score)
         if best is None or peak > best[3]:
             best = ((x + low - 60) * .001, (y + low - 60) * .001, yaw, peak)
-    if best is None or best[3] < 4. * np.median(edges) + 2.:
+    if best is None or best[3] < 2. * np.median(edges) + 2.:
         return None
     return best
