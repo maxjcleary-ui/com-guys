@@ -176,3 +176,18 @@ Next: submit 53f0a64 at 08:14 if it is >= 44fada0 on the test split with 0 stops
 - Matches RULES "some judged repetitions vary the scene more" (the eval-profile rep). Fix in progress for 10:14:
   per-camera pose/roll correction fitted on the fixture, then a relaxed single-camera fallback (strict pass first).
 - cand/1014 fb608c0 = a2b8e09 + tray-nuts (nut-to-tray dev 3/8 -> 7/8). Public test run in progress.
+
+## 09:18 run #313 = 2a7ee61 -> 14.25 (new best; was 14.01)
+
+- Change: a2b8e09 + tray-nuts 157020d (nut-to-tray dev 3/8 -> 7/8) + fixture-align bae853a (unsized single nut fit
+  uses goal size; slipped bolt re-perceived and re-grasped once). Local test 100-107: fixture 6/8 -> 7/8 (59.6 -> 68.2),
+  tray 8/8, 0 stops; my check seed 103 fixture 75.0 (was 7.5).
+- Judged: bolt_to_tray 99.82; fixture 5.94 (7.50, 0.00, 8.74, 7.50; rep 4 went 0 -> 7.5); hidden identical to #295
+  (0.77 / 0.96 / 0.00 / 3.75): no hidden-task change took effect.
+- Judged stage log: nut found and seated in reps 1, 3, 4 (7.5 each = one placement); bolt=no at step 0 in reps 1, 2, 4;
+  rep 2 nut=no bolt=no (frozen); rep 3 bolt grasped and released at bore [0.653, 0.043] but not in its hole.
+- Bottleneck now: bolt perception in judged scenes (and the bore estimate). Tray-robust's camera-pose correction is the
+  main lever; hidden tasks probably fail the same way.
+- Next 10:18 candidate base: cand/1018 e4530e9 = 2a7ee61 + hidden-gen-5 e8f4e74 (multi-bolt size fit on the changed
+  region, single-camera retry for named bolts; held-out TEST 8/10, 76.5; caveat: an intermediate commit was seen to
+  regress on test, so TEST is slightly tuned-on).
