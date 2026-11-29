@@ -68,6 +68,7 @@ class ModularPolicy(Policy):
         self.tray_pending = None
         self.tray_nut_size = None
         self.nut_plan = None
+        self.tipped = False
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -178,6 +179,26 @@ class ModularPolicy(Policy):
             "retreat": (transport, place_orientation),
         })
 
+    def _plan_tip_over(self):
+        """A nut standing on a side flat closed the jaws on its faces: its axis is the jaw direction.
+        Plan a push at its top along that axis so it falls flat, then predict where it lands."""
+        self.tipped = True
+        center = self.nut_plan[0]
+        _, orientation = self.waypoints["top_grasp"]
+        push = np.r_[orientation[:2, 1], 0.]
+        push /= np.linalg.norm(push)
+        if push[0] > 0:  # push toward the robot: keeps every joint origin well inside the x <= 0.95 plane
+            push = -push
+        start = np.r_[center[:2] - .045 * push[:2], TABLE_Z + .16]
+        end = start + .07 * push
+        self.waypoints.update({
+            "tip_above": (start + .10 * UP, orientation),
+            "tip_start": (start, orientation),
+            "tip_push": (end, orientation),
+            "tip_raise": (end + .14 * UP, orientation),
+        })
+        self.nut_plan[0] = center + .036 * push
+
     def _align_pocket(self, observation):
         """Wrist-camera refinement of the hex pocket's centre and flat yaw (detection only)."""
         pocket, pocket_yaw, size = self.nut_plan[2], self.nut_plan[3], self.nut_plan[4]
@@ -201,8 +222,15 @@ class ModularPolicy(Policy):
             return
         fit = fit_hex(patch, (500 * flats,), yaw, 30, 25)
         if fit is not None:
+            # The hexagon repeats every 60 deg and the jaws every 180 deg: take the grasp yaw nearest the
+            # current approach orientation so the descent turns the wrist by 30 deg at most.
+            current = self.waypoints["approach"][1][:, 0]
+            heading = np.arctan2(current[1], current[0])
+            yaw = min(fit[2] + np.arange(3) * np.pi / 3,
+                      key=lambda value: abs((value + np.pi / 2 - heading + np.pi / 2) % np.pi - np.pi / 2))
             self.nut_plan[0] = center + np.array([fit[0], fit[1], 0.])
-            self.nut_plan[1] = fit[2]
+            self.nut_plan[1] = yaw
+            self.nut_plan[5] = current
             self._nut_waypoints()
 
     def _configure_bolt_insertion(self):
@@ -353,7 +381,12 @@ class ModularPolicy(Policy):
             self.gripper = 0.
             self._queue([], 20, "grasp_check", limit=4)
         elif self.stage == "grasp_check":
-            if not self._grasped(observation):
+            if (self.kind == "nut" and self.nut_plan is not None and not self.tipped
+                    and self._grasped(observation) and observation["proprio"]["gripper"] < .30):
+                self._plan_tip_over()
+                self.gripper = 1.
+                self._waypoint("lift", "tip_above", near=True, settle=8)
+            elif not self._grasped(observation):
                 self.gripper = 1.
                 retry = self.kind == "washer" and self.attempts < 2
                 self._waypoint("lift", "top_grasp" if retry else finish, near=True, settle=8)
@@ -361,6 +394,19 @@ class ModularPolicy(Policy):
                 self._waypoint("extract", "extracted", near=True, settle=8)
             else:
                 self._waypoint("lift", "lift_check", near=True, settle=8)
+        elif self.stage in ("tip_above", "tip_start", "tip_push", "tip_raise"):
+            following = {"tip_above": "tip_close", "tip_start": "tip_push", "tip_push": "tip_raise",
+                         "tip_raise": "tip_regrasp"}[self.stage]
+            self._waypoint(self.stage, following, near=True, settle=4)
+        elif self.stage == "tip_close":
+            self.gripper = 0.
+            self._queue([], 16, "tip_start", limit=4)
+        elif self.stage == "tip_regrasp":
+            self.gripper = 1.
+            self._queue([], 16, "tip_reapproach", limit=4)
+        elif self.stage == "tip_reapproach":
+            self._nut_waypoints()
+            self._waypoint("approach", "top_grasp", near=False, settle=6)
         elif self.stage == "extracted":
             if not self._grasped(observation):
                 self.gripper = 1.
