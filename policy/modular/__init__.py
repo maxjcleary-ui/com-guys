@@ -641,7 +641,10 @@ class ModularPolicy(Policy):
             before = self.stage
             self._advance(observation)
             if self.stage != before:
-                self._log_stage(observation, before)
+                try:
+                    self._log_stage(observation, before)
+                except Exception:  # diagnostics must never fail a repetition
+                    pass
         if self.pending:
             actions, self.pending = self.pending[:self.limit], self.pending[self.limit:]
         else:
