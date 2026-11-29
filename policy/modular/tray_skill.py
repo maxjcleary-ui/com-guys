@@ -5,6 +5,7 @@ import numpy as np
 
 from .bolt_skill import BOLTS
 from .fixture_skill import NUTS, fit_nuts, foreground, hex_prism, nut_templates
+from .grounding import size_relation
 from .motion import TABLE_Z
 from .vision import (ANGLES, CAMERAS, TRAY_CENTER, TRAY_FLOOR, Camera, Part, Scene, Template, box, decode,
                      localize_fixture, localize_part, yaw_matrix)
@@ -44,7 +45,7 @@ def resolve_round_part(candidates, template, tray, yaw):
     return [(part, size) for part, size in candidates if part.kind == kind]
 
 
-def tray_target(images, goal, requests):
+def tray_target(images, goal, requests, exclude=frozenset()):
     cameras = [Camera(*args) for args in CAMERAS]
     if any(cam.name not in images or cam.name not in goal for cam in cameras):
         return None
@@ -65,16 +66,18 @@ def tray_target(images, goal, requests):
     for request in requests:
         requested_kind, requested_size, position = request
         candidates = []
-        if requested_kind in (None, "washer") and requested_size in (None, 33):
+        if requested_kind in (None, "washer") and requested_size in (None, 33) and "washer" not in exclude:
             washer = localize_part(cameras, current, goals, "washer")
             if washer is not None:
                 candidates.append((washer, 33))
-        if requested_kind in (None, "bolt"):
-            for size, geometry in BOLTS.items():
-                bolt = localize_part(cameras, current, goals, "bolt", geometry[:4])
-                if bolt is not None:
-                    candidates.append((bolt, size))
-        if requested_kind in (None, "nut"):
+        relation = size_relation(position)
+        if requested_kind in (None, "bolt") and "bolt" not in exclude:
+            # One changed-region fit per bolt size lands on the same part; keep one candidate.
+            size = requested_size if requested_size in BOLTS else 30
+            bolt = localize_part(cameras, current, goals, "bolt", BOLTS[size][:4])
+            if bolt is not None:
+                candidates.append((bolt, size))
+        if requested_kind in (None, "nut") and "nut" not in exclude:
             if nuts is None:
                 nuts = fit_nuts(cameras, nut_templates(cameras, current, goals))
             for size, (score, center, yaw) in nuts.items():
@@ -82,13 +85,17 @@ def tray_target(images, goal, requests):
                     continue
                 axis = np.array([np.cos(yaw + np.pi / 2), np.sin(yaw + np.pi / 2), 0.])
                 candidates.append((Part("nut", center, axis), size))
-        if requested_kind is None:
+        if requested_kind is None and relation is None:
             candidates = resolve_round_part(candidates, left or right, tray, fixture[2])
+        if relation is not None and len(candidates) > 1:
+            # Relative size: the extreme sizes are the ones that must be present, so pick min or max.
+            pick = max if relation == "largest" else min
+            candidates = [pick(candidates, key=lambda item: item[1])]
         if len(candidates) != 1:
             continue
         part, size = candidates[0]
         if (requested_size is not None and requested_size != size) or (
-            position is not None and requested_kind is None
+            position is not None and relation is None and requested_kind is None
         ):
             continue
         scene = Scene(part, tray, np.r_[rotation[:, 1], 0.])

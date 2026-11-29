@@ -9,7 +9,7 @@ from rc_sdk.policy import Policy
 
 from .bolt_skill import BOLTS, bolt_target, bore_request, refine_bore
 from .fixture_skill import NUTS, nut_request, nut_target
-from .grounding import LEAVE, SEAT, tray_requests
+from .grounding import LEAVE, SEAT, STACK, TRAY, excluded_kinds, fixture_requests, tray_requests
 from .motion import HOME_Q, TABLE_Z, Motion, delta
 from .tray_skill import tray_target
 from .vision import FIXTURE_BOXES, TRAY_CENTER, perceive, refine_round_part, refine_washer, unit
@@ -81,6 +81,7 @@ class ModularPolicy(Policy):
         self.bore_refined = None
         self.insert_options = []
         self.topples = 0
+        self.exclude = frozenset()
 
     def _moves(self, position, orientation, *, near, start_q=None):
         q = self.commanded.copy() if start_q is None else start_q.copy()
@@ -374,6 +375,14 @@ class ModularPolicy(Policy):
             instruction = observation["instruction"].casefold()
             size = nut_request(instruction)
             request = bore_request(instruction)
+            pocket, bore = fixture_requests(instruction)
+            size = pocket if size is None else size
+            request = bore if request is None else request
+            self.exclude = frozenset(excluded_kinds(instruction))
+            if size is not None and "nut" in self.exclude:
+                size = None
+            if request is not None and "bolt" in self.exclude:
+                request = None
             requests = tray_requests(instruction)
             nut_configured = size is not None and self._configure_nut(observation, size)
             if request is not None:
@@ -389,8 +398,19 @@ class ModularPolicy(Policy):
             if not configured or size is not None:
                 self.tray_pending = requests
             if not configured and request is None and size is None and not self.tray_pending:
-                if not SEAT.search(instruction) and not LEAVE.search(instruction):
-                    self.tray_pending = [(None, None, None)]
+                if STACK.search(instruction) and not TRAY.search(instruction):
+                    pass  # a washer over a standing bolt: no skill yet, so do not disturb the scene
+                else:
+                    # No destination grounded from the text: read it from the goal views (a nut in a pocket,
+                    # a bolt in a bore), else take the one changed part to the tray.
+                    configured = self._configure_nut(observation, 0) if "nut" not in self.exclude else False
+                    if configured:
+                        size = 0  # seat it through the wrist-camera pocket alignment like a named nut
+                    if not configured and "bolt" not in self.exclude:
+                        self.bolt_observed = bolt_target(observation.get("images", {}),
+                                                         observation.get("goal", {}), -3)
+                    if not configured and self.bolt_observed is None:
+                        self.tray_pending = [(None, None, None)]
             if not configured:
                 self.stage = self._next_skill()
             elif size is not None and self.nut_plan is not None:
@@ -422,7 +442,7 @@ class ModularPolicy(Policy):
             self.gripper = 1.
             self._view_nut()
         elif self.stage == "tray_start":
-            target = tray_target(observation["images"], observation["goal"], self.tray_pending)
+            target = tray_target(observation["images"], observation["goal"], self.tray_pending, self.exclude)
             if target is None:
                 self.tray_pending = None
                 self.stage = "hold"
