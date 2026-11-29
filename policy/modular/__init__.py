@@ -440,7 +440,7 @@ class ModularPolicy(Policy):
         """Carry the held bolt to hover over its bore. Tries each reachable approach direction with a few
         lift heights and routes, and takes the first whose whole path stays inside the limits."""
         start, pick_orientation = self.motion.palm(self.commanded)
-        for above, drop, place_orientation in self.insert_options:
+        for option, (above, drop, place_orientation) in enumerate(self.insert_options):
             for lift in (.095, .05, .14):
                 height = max(start[2], above[2]) + lift
                 raised = np.r_[start[:2], height]
@@ -453,7 +453,7 @@ class ModularPolicy(Policy):
                     ((raised, pick_orientation, True), (over_bore, pick_orientation, True),
                      (over_bore, place_orientation, True), (above, place_orientation, True)),
                 )
-                for route in routes:
+                for route_index, route in enumerate(routes):
                     q = self.commanded.copy()
                     moves = []
                     for point, orientation, near in route:
@@ -465,8 +465,7 @@ class ModularPolicy(Policy):
                         moves.extend(segment)
                     if moves is not None:
                         self._note("carry option %d of %d, lift %.3f, route %d" % (
-                            [o[0] is above for o in self.insert_options].index(True) + 1, len(self.insert_options),
-                            lift, routes.index(route) + 1))
+                            option + 1, len(self.insert_options), lift, route_index + 1))
                         self.waypoints.update(transport=(above, place_orientation),
                                               place_tray=(drop, place_orientation),
                                               retreat=(above, place_orientation))
@@ -665,7 +664,14 @@ class ModularPolicy(Policy):
             if step == 0:
                 print(f"[cg] ep{self.episodes} task={observation.get('task_id')} | {observation.get('instruction', '')[:110]}",
                       flush=True)
-            self._advance(observation)
+            try:
+                self._advance(observation)
+            except Exception as exc:  # never crash a judged repetition: stop moving and keep what is placed
+                import traceback
+                print("[cg] ERROR in stage %s: %r %s" % (before, exc, traceback.format_exc(limit=3).replace("\n", " | ")),
+                      flush=True)
+                self.pending = []
+                self.stage = "hold"
             routine = self.stage in ("close", "grasp_check", "lift_check", "release", "retreat", "open")
             if (self.stage != before and not routine) or self.notes:
                 width = observation.get("proprio", {}).get("gripper", -1.)
